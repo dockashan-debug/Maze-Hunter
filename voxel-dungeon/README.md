@@ -7,7 +7,8 @@ A first-person, three-depth dungeon crawler built with Three.js, vanilla JavaScr
 Requires Node.js 20.19+ or 22.12+ and a desktop browser with WebGL 2 and pointer lock.
 
 ```sh
-npm ci
+# From the Maze-Hunter repository root
+npm install
 npm run dev
 ```
 
@@ -33,4 +34,4 @@ npm run build
 npm run preview
 ```
 
-Deploy the contents of `dist/` to a static host. The game uses generated textures and Web Audio effects. The build includes all runtime files.
+Run these commands from the repository root. Deploy the contents of `voxel-dungeon/dist/` to a static host. The game uses generated textures and Web Audio effects. The build includes all runtime files.

@@ -1,0 +1,10 @@
+{
+  "name": "maze-hunter",
+  "private": true,
+  "workspaces": ["voxel-dungeon"],
+  "scripts": {
+    "dev": "npm run dev --workspace voxel-dungeon --",
+    "build": "npm run build --workspace voxel-dungeon --",
+    "preview": "npm run preview --workspace voxel-dungeon --"
+  }
+}
