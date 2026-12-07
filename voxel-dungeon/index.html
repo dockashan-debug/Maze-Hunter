@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100e10">
+  <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAQklEQVR4nGMQExAhCTFQTcPdZCMgoo0GiFLaaIAo+jbRDY7+P5oHRLTRAFGK6TDKNEDQ4uowOCIqlAatBlxJhmQNANkMlNXRx3dQAAAAAElFTkSuQmCC">
+  <title>Voxel Dungeon</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="app">
+    <canvas id="dungeon" aria-label="First-person dungeon view"></canvas>
+    <div id="hud" hidden>
+      <div class="hud-top">
+        <div class="vitals">
+          <label for="health">Health <span id="health-value"></span></label>
+          <progress id="health" max="100" value="100"></progress>
+        </div>
+        <div class="depth" id="level"></div>
+        <div class="resources">
+          <span>Coins <b id="coins">0</b></span>
+          <span>Keys <b id="keys">0</b></span>
+        </div>
+      </div>
+      <span class="crosshair" aria-hidden="true"></span>
+      <div id="prompt" class="prompt" hidden><kbd>E</kbd> <span></span></div>
+      <p id="message" class="message" role="status"></p>
+    </div>
+
+    <section class="overlay" id="menu" aria-labelledby="menu-title">
+      <div class="menu-content">
+        <h1 id="menu-title"><span>Voxel</span><br>Dungeon</h1>
+        <div class="menu-rule" aria-hidden="true"></div>
+        <p id="menu-copy">Find your way through the torchlit ruins.</p>
+        <div class="menu-actions">
+          <button id="start" type="button" class="primary">New Game</button>
+          <button id="continue" type="button" disabled hidden>Continue</button>
+          <button id="resume" type="button" class="primary" hidden>Resume</button>
+          <button id="restart" type="button" hidden>Restart</button>
+          <button id="settings" type="button" hidden>Settings</button>
+          <button id="home" type="button" hidden>Main Menu</button>
+        </div>
+        <div id="settings-panel" hidden>
+          <label for="volume">Master volume <output id="volume-value"></output></label>
+          <input id="volume" type="range" min="0" max="1" step="0.05">
+          <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value"></output></label>
+          <input id="sensitivity" type="range" min="0.5" max="2" step="0.05">
+          <button id="settings-back" type="button">Back</button>
+        </div>
+        <p id="menu-error" role="status"></p>
+      </div>
+      <footer class="controls">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+        <span>Mouse Look</span>
+        <span><kbd>Shift</kbd> Sprint</span>
+        <span><kbd>Space</kbd> Jump</span>
+        <span><kbd>E</kbd> Interact</span>
+        <span><kbd>Esc</kbd> Pause</span>
+      </footer>
+    </section>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

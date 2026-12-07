@@ -1,0 +1,140 @@
+import * as THREE from 'three';
+import { config } from '../config.js';
+import { Models } from '../world/Models.js';
+import { stoneTexture, Tiles } from '../world/Materials.js';
+
+export class Renderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.35;
+    this.camera = new THREE.PerspectiveCamera(68, 1, 0.06, 40);
+    this.camera.rotation.order = 'YXZ';
+    this.geometry = new THREE.BoxGeometry();
+    this.stone = new THREE.MeshLambertMaterial({ map: stoneTexture('stone') });
+    this.moss = new THREE.MeshLambertMaterial({ map: stoneTexture('moss') });
+    this.flameMaterial = new THREE.MeshBasicMaterial({ color: '#ff8b34' });
+    this.flameCore = new THREE.MeshBasicMaterial({ color: '#ffe3a0', toneMapped: false });
+    this.flameEdge = new THREE.MeshBasicMaterial({ color: '#c85426', toneMapped: false });
+    this.iron = new THREE.MeshLambertMaterial({ color: '#37323a' });
+    this.portalMaterial = new THREE.MeshBasicMaterial({ color: '#56bfaa', transparent: true, opacity: 0.65 });
+    this.models = new Models(this);
+    this.resize();
+    new ResizeObserver(() => this.resize()).observe(canvas);
+  }
+
+  resize() {
+    const { clientWidth: width, clientHeight: height } = this.canvas;
+    if (!width || !height) return;
+    const scale = Math.min(0.8, 1120 / width, 760 / height);
+    this.renderer.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    if (this.scene && this.lastPlayer) this.draw(this.lastPlayer, this.lastTime);
+  }
+
+  load(world, objects, enemies, level) {
+    if (this.scene) {
+      this.scene.traverse(object => {
+        if (object.isInstancedMesh) object.dispose();
+      });
+    }
+    this.scene = new THREE.Scene();
+    const fog = ['#100e13', '#101618', '#1c1217'][level - 1];
+    this.scene.background = new THREE.Color(fog);
+    this.scene.fog = new THREE.FogExp2(fog, 0.12 + level * 0.015);
+    this.scene.add(new THREE.HemisphereLight('#b7badb', '#706052', 0.92));
+    const directional = new THREE.DirectionalLight('#b6b9dc', 0.35);
+    directional.position.set(-3, 7, 2);
+    this.scene.add(directional);
+    const stone = [];
+    const moss = [];
+    this.torches = world.torches;
+    this.objects = objects;
+    this.enemies = enemies;
+    world.tiles.forEach((row, z) => row.forEach((tile, x) => {
+      if (tile === Tiles.wall) {
+        const visible = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+          .some(([dx, dz]) => world.tileAt(x + dx, z + dz) !== Tiles.wall);
+        if (!visible) return;
+        for (let layer = 0; layer < 3; layer++) {
+          const batch = (x * 17 + z * 11 + layer * 7) % 13 < 3 ? moss : stone;
+          batch.push([x + 0.5, (layer + 0.5) * config.ceilingHeight / 3, z + 0.5,
+            1, config.ceilingHeight / 3, 1, 1]);
+        }
+      } else {
+        stone.push([x + 0.5, -0.12, z + 0.5, 1, 0.24, 1, 0.78]);
+        stone.push([x + 0.5, config.ceilingHeight + 0.12, z + 0.5, 1, 0.24, 1, 0.68]);
+      }
+    }));
+    this.batch(stone, this.stone);
+    this.batch(moss, this.moss);
+    const portal = new THREE.Group();
+    portal.position.set(world.exit.x, 0, world.exit.z);
+    portal.rotation.y = world.exit.rotation;
+    this.block(portal, this.iron, -0.52, 0.96, 0, 0.18, 1.9, 0.28);
+    this.block(portal, this.iron, 0.52, 0.96, 0, 0.18, 1.9, 0.28);
+    this.block(portal, this.iron, 0, 1.94, 0, 1.2, 0.22, 0.28);
+    this.block(portal, this.portalMaterial, 0, 0.93, 0, 0.84, 1.77, 0.03);
+    this.scene.add(portal);
+
+    this.batch(world.torches.map(({ x, z }) => [x, 1.43, z, 0.095, 0.37, 0.095, 1]), this.iron);
+    this.batch(world.torches.map(({ x, z }) => [x, 1.61, z, 0.21, 0.08, 0.21, 1]), this.iron);
+    this.batch(world.torches.map(({ x, z }) => [x, 1.72, z, 0.17, 0.19, 0.17, 1]), this.flameEdge);
+    this.batch(world.torches.map(({ x, z }) => [x - 0.018, 1.8, z, 0.097, 0.23, 0.105, 1]), this.flameMaterial);
+    this.batch(world.torches.map(({ x, z }) => [x + 0.014, 1.94, z, 0.053, 0.086, 0.047, 1]), this.flameCore);
+    this.torchLights = Array.from({length: 2}, () => {
+      const light = new THREE.PointLight('#ff9a43', 3.6, 5.5, 1.7);
+      this.scene.add(light);
+      return light;
+    });
+    this.models.build(objects, enemies);
+  }
+
+  block(parent, material, x, y, z, width, height, depth) {
+    const mesh = new THREE.Mesh(this.geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.scale.set(width, height, depth);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  batch(blocks, material) {
+    if (!blocks.length) return;
+    const mesh = new THREE.InstancedMesh(this.geometry, material, blocks.length);
+    const transform = new THREE.Object3D();
+    const color = new THREE.Color();
+    blocks.forEach(([x, y, z, width, height, depth, light], index) => {
+      transform.position.set(x, y, z);
+      transform.scale.set(width, height, depth);
+      transform.updateMatrix();
+      mesh.setMatrixAt(index, transform.matrix);
+      let warmth = 0;
+      for (const torch of this.torches) {
+        warmth = Math.max(warmth, (1 - Math.hypot(x - torch.x, z - torch.z) / 3.5) * 0.65);
+      }
+      mesh.setColorAt(index, color.setRGB(light * (1 + warmth), light * (1 + warmth * 0.3), light * (1 - warmth * 0.32)));
+    });
+    this.scene.add(mesh);
+  }
+
+  draw(player, time) {
+    this.lastPlayer = player;
+    this.lastTime = time;
+    this.camera.position.set(player.x, config.eyeHeight + player.height + (player.bob || 0), player.z);
+    this.camera.rotation.set(player.pitch, player.yaw, 0);
+    const near = this.torches.map(torch => ({ torch, distance: Math.hypot(torch.x - player.x, torch.z - player.z) }))
+      .sort((a, b) => a.distance - b.distance);
+    this.torchLights.forEach((light, index) => {
+      const nearest = near[index];
+      light.intensity = nearest ? 3.6 + Math.sin(time * 13 + nearest.torch.x) * 0.62 +
+        Math.sin(time * 23 + nearest.torch.z) * 0.23 : 0;
+      if (nearest) light.position.set(nearest.torch.x, 1.8, nearest.torch.z);
+    });
+    this.portalMaterial.opacity = 0.56 + Math.sin(time * 2.8) * 0.13;
+    this.models.draw(this.objects, this.enemies, time);
+    this.renderer.render(this.scene, this.camera);
+  }
+}
