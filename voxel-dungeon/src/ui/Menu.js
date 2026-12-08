@@ -44,7 +44,7 @@ export class Menu {
     }[state];
     this.hasRun = hasRun;
     this.buttons.continue.disabled = !hasRun;
-    this.root.hidden = state === 'playing';
+    this.root.hidden = state === 'playing' || state === 'inventory';
     this.panel.hidden = state !== 'settings';
     this.error.textContent = '';
     if (!content) return;

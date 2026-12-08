@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { items, rarityColors } from '../gameplay/Items.js';
+import { buildWeapon, weaponMaterials } from './WeaponModels.js';
 
 const colors = {
   wood: '#795139', woodDark: '#43291e', trim: '#aa7850', iron: '#39343a',
@@ -15,6 +17,11 @@ export class Models {
           emissiveIntensity: 0.24 }),
     ]));
     this.materials.moss = renderer.moss;
+    for (const [rarity, color] of Object.entries(rarityColors)) {
+      this.materials[rarity] = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.12 });
+    }
+    this.weaponMaterials = weaponMaterials(true);
+    this.hitMaterial = new THREE.MeshBasicMaterial({ color: '#ffc494' });
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 32;
     const ctx = canvas.getContext('2d');
@@ -34,7 +41,7 @@ export class Models {
   build(items, enemies) {
     this.items = new Map();
     for (const item of items) {
-      if (item.type === 'portal') continue;
+      if (item.type === 'portal' || item.type === 'loot') continue;
       const group = this.group(item);
       this.items.set(item.id, group);
       group.rotation.y = item.rotation ?? 0;
@@ -48,24 +55,30 @@ export class Models {
           for (const y of [0.52, 1.62]) this.block(group, 'iron', 0, y, 0, 1.02, 0.12, 0.25);
           this.block(group, 'gold', 0.26, 1.05, 0, 0.16, 0.16, 0.31);
           break;
-        case 'chest':
+        case 'chest': {
+          const trim = item.rarity === 'common' ? 'trim' : item.rarity;
           this.block(group, 'woodDark', 0, 0.19, 0, 0.7, 0.38, 0.49);
-          group.userData.lid = this.block(group, 'wood', 0, 0.43, 0, 0.73, 0.15, 0.53);
-          this.block(group, 'trim', 0, 0.09, 0, 0.72, 0.09, 0.51);
+          const hinge = new THREE.Group();
+          hinge.position.set(0, 0.37, -0.26);
+          group.add(hinge);
+          group.userData.lid = hinge;
+          this.block(hinge, 'wood', 0, 0.058, 0.26, 0.73, 0.15, 0.53);
+          for (const x of [-0.25, 0.25]) {
+            this.block(hinge, trim, x, 0.064, 0.26, 0.07, 0.17, 0.54);
+            this.block(group, trim, x, 0.17, 0, 0.07, 0.35, 0.51);
+          }
+          this.block(group, trim, 0, 0.09, 0, 0.72, 0.09, 0.51);
           this.block(group, 'gold', 0, 0.33, 0.26, 0.12, 0.14, 0.045);
           break;
+        }
         case 'key':
           this.block(group, 'gold', 0, 0.53, 0, 0.42, 0.072, 0.085);
           this.block(group, 'gold', -0.17, 0.59, 0, 0.085, 0.19, 0.085);
           this.block(group, 'gold', 0.15, 0.48, 0, 0.08, 0.13, 0.085);
           break;
         case 'coin':
-          this.block(group, 'gold', 0, 0.34, 0, 0.18, 0.2, 0.08);
-          this.block(group, 'trim', 0, 0.34, 0, 0.05, 0.12, 0.092);
-          break;
         case 'health':
-          this.block(group, 'glass', 0, 0.2, 0, 0.21, 0.23, 0.21);
-          this.block(group, 'wood', 0, 0.35, 0, 0.11, 0.14, 0.11);
+          this.pickup(group, item.type === 'coin' ? 'coin' : 'potion');
           break;
         case 'trap':
           this.block(group, 'dark', 0, 0.035, 0, 0.82, 0.07, 0.82);
@@ -77,6 +90,7 @@ export class Models {
       }
     }
 
+    this.dynamic = new Set();
     this.contacts = items.filter(item => ['chest', 'health', 'coin', 'key'].includes(item.type));
     this.shadows = new THREE.InstancedMesh(this.shadowGeometry, this.shadowMaterial, this.contacts.length + enemies.length);
     this.shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -91,6 +105,7 @@ export class Models {
         this.block(group, 'slate', side * 0.135, 0.235, 0, 0.19, 0.43, 0.21);
         this.block(group, 'ember', side * 0.095, 1.14, 0.18, 0.07, 0.058, 0.04);
       }
+      for (const part of group.children) part.userData.normal = part.material;
       return group;
     });
   }
@@ -106,24 +121,64 @@ export class Models {
     return this.renderer.block(group, this.materials[material], x, y, z, width, height, depth);
   }
 
-  draw(items, enemies, time) {
-    for (const item of items) {
-      const model = this.items.get(item.id);
+  pickup(group, id) {
+    const entry = items[id];
+    if (entry.swing) {
+      const weapon = buildWeapon(this.renderer, id, this.weaponMaterials);
+      weapon.scale.setScalar(0.65);
+      weapon.position.y = 0.31;
+      weapon.rotation.z = -0.55;
+      group.add(weapon);
+    } else if (id === 'coin') {
+      this.block(group, 'gold', 0, 0.25, 0, 0.2, 0.22, 0.09);
+      this.block(group, 'trim', 0, 0.25, 0, 0.055, 0.13, 0.1);
+    } else if (id === 'potion') {
+      this.block(group, 'glass', 0, 0.19, 0, 0.21, 0.23, 0.21);
+      this.block(group, 'wood', 0, 0.34, 0, 0.11, 0.14, 0.11);
+    } else {
+      this.block(group, entry.rarity, 0, 0.25, 0, 0.3, 0.25, 0.16);
+      this.block(group, 'iron', 0, 0.25, 0.085, 0.15, 0.13, 0.04);
+    }
+  }
+
+  draw(objects, enemies, time) {
+    const remaining = new Set();
+    for (const item of objects) {
+      let model = this.items.get(item.id);
+      if (item.type === 'loot') {
+        remaining.add(item.id);
+        if (!model) {
+          model = this.group(item);
+          this.pickup(model, item.itemId);
+          this.items.set(item.id, model);
+          this.dynamic.add(item.id);
+        }
+      }
       if (!model) continue;
-      model.visible = !item.used || item.type === 'chest';
+      const collecting = item.used && time - (item.pickedAt ?? -1) < 0.26;
+      model.visible = !item.used || item.type === 'chest' || collecting;
       if (item.type === 'chest' && item.used) {
-        model.userData.lid.rotation.x = -0.95;
-        model.userData.lid.position.set(0, 0.52, -0.17);
+        const t = item.openedAt === undefined ? 1 : Math.min(1, Math.max(0, (time - item.openedAt) / 0.38));
+        model.userData.lid.rotation.x = -1.35 * (1 - (1 - t) ** 3);
       }
-      if (!item.used && (item.type === 'key' || item.type === 'coin')) {
+      if (item.type === 'key' || item.type === 'coin' || item.type === 'health' || item.type === 'loot') {
+        const progress = collecting ? Math.max(0, (time - item.pickedAt) / 0.26) : 0;
+        const rising = Math.max(0, 1 - (time - (item.spawnedAt ?? -1)) / 0.38);
         model.rotation.y = time * 1.8;
-        model.position.y = Math.sin(time * 3 + item.id) * 0.063;
+        model.position.y = Math.sin(time * 3 + item.id) * 0.053 + progress * 0.43 + Math.sin(rising * Math.PI) * 0.36;
+        model.scale.setScalar(1 - progress * 0.92);
       }
+    }
+    for (const id of this.dynamic) {
+      if (remaining.has(id)) continue;
+      this.items.get(id).removeFromParent();
+      this.items.delete(id);
+      this.dynamic.delete(id);
     }
 
     const transform = this.shadowTransform;
     this.contacts.concat(enemies).forEach((item, index) => {
-      const size = item.used && item.type !== 'chest' ? 0 : item.type === 'chest' ? 1.0 : 0.68;
+      const size = item.health === 0 || item.used && item.type !== 'chest' ? 0 : item.type === 'chest' ? 1.0 : 0.68;
       transform.position.set(item.x, 0.012, item.z);
       transform.scale.set(size, 1, size);
       transform.updateMatrix();
@@ -133,8 +188,10 @@ export class Models {
 
     enemies.forEach((enemy, index) => {
       const model = this.enemies[index];
+      model.visible = enemy.health > 0;
       model.position.set(enemy.x, enemy.idle > 0 && !enemy.alert ? 0 : Math.abs(Math.sin(time * 10 + index)) * 0.045, enemy.z);
       model.rotation.y = enemy.yaw;
+      for (const part of model.children) part.material = enemy.hitTime > 0.13 ? this.hitMaterial : part.userData.normal;
     });
   }
 }

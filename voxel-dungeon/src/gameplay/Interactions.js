@@ -1,7 +1,8 @@
 import { config } from '../config.js';
+import { isPickup } from './Loot.js';
 
 const prompts = {
-  coin: 'Take coin', key: 'Take key', chest: 'Open chest', health: 'Drink tonic',
+  key: 'Take key', chest: 'Open chest',
   door: 'Unlock gate', secret: 'Push loose stone', trap: 'Disarm spikes', portal: 'Enter portal',
 };
 
@@ -14,7 +15,11 @@ export function createObjects(world, level) {
     ...placements.slice(5, 7).map(point => ['health', point]),
     ...placements.slice(7, 8 + level).map(point => ['trap', point]),
   ];
-  return entries.map(([type, point], id) => ({ id, type, ...point, used: false }));
+  entries.push(['chest', placements[16]], ['chest', placements[17]]);
+  const rarities = [level === 3 ? 'legendary' : 'epic', 'common', 'rare', level === 1 ? 'common' : 'epic'];
+  return entries.map(([type, point], id) => ({
+    id, type, ...point, used: false, ...(type === 'chest' ? { rarity: rarities.shift() } : {}),
+  }));
 }
 
 export function findInteraction(objects, player, world) {
@@ -25,7 +30,7 @@ export function findInteraction(objects, player, world) {
   const viewZ = -Math.cos(player.yaw) * cosPitch;
   const viewY = Math.sin(player.pitch);
   for (const object of objects) {
-    if (object.used) continue;
+    if (object.used || isPickup(object)) continue;
     const dx = object.x - player.x;
     const dz = object.z - player.z;
     const distance = Math.hypot(dx, dz);
@@ -45,10 +50,11 @@ export function findInteraction(objects, player, world) {
 
 export function interactionPrompt(object, inventory) {
   if (!object) return '';
+  if (object.type === 'chest') return `Open ${object.rarity} chest`;
   return object.type === 'door' && !inventory.keys ? 'Locked gate' : prompts[object.type];
 }
 
-export function activate(object, { world, player, inventory, audio, descend, notify }) {
+export function activate(object, { world, inventory, audio, descend, notify, openChest }) {
   switch (object.type) {
     case 'portal':
       if (world.isSolid(world.door.x, world.door.z)) {
@@ -71,29 +77,14 @@ export function activate(object, { world, player, inventory, audio, descend, not
       audio.effect('door');
       notify('Secret chamber discovered');
       break;
-    case 'coin':
-      inventory.coins += 1;
-      audio.effect('coin');
-      notify('+1 coin');
-      break;
     case 'key':
-      inventory.keys += 1;
+      inventory.keys = 1;
+      object.pickedAt = performance.now() / 1000;
       audio.effect('coin');
       notify('Iron key found');
       break;
     case 'chest':
-      inventory.coins += object.z === world.secretTreasure.z && object.x === world.secretTreasure.x ? 8 : 4;
-      audio.effect('chest');
-      notify('Treasure collected');
-      break;
-    case 'health':
-      if (player.health === config.maxHealth) {
-        notify('Health is already full.');
-        return false;
-      }
-      player.health = Math.min(config.maxHealth, player.health + 30);
-      audio.effect('coin');
-      notify('Health restored');
+      openChest(object);
       break;
     case 'trap':
       audio.effect('door');

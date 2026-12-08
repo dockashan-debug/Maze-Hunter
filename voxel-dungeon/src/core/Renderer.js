@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { config } from '../config.js';
+import { ViewWeapon } from '../world/WeaponModels.js';
 import { Models } from '../world/Models.js';
 import { stoneTexture, Tiles } from '../world/Materials.js';
 
@@ -13,6 +14,7 @@ export class Renderer {
     this.camera = new THREE.PerspectiveCamera(68, 1, 0.06, 40);
     this.camera.rotation.order = 'YXZ';
     this.geometry = new THREE.BoxGeometry();
+    this.projected = new THREE.Vector3();
     this.stone = new THREE.MeshLambertMaterial({ map: stoneTexture('stone') });
     this.moss = new THREE.MeshLambertMaterial({ map: stoneTexture('moss') });
     this.flameMaterial = new THREE.MeshBasicMaterial({ color: '#ff8b34' });
@@ -21,6 +23,7 @@ export class Renderer {
     this.iron = new THREE.MeshLambertMaterial({ color: '#37323a' });
     this.portalMaterial = new THREE.MeshBasicMaterial({ color: '#56bfaa', transparent: true, opacity: 0.65 });
     this.models = new Models(this);
+    this.viewWeapon = new ViewWeapon(this);
     this.resize();
     new ResizeObserver(() => this.resize()).observe(canvas);
   }
@@ -32,7 +35,7 @@ export class Renderer {
     this.renderer.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    if (this.scene && this.lastPlayer) this.draw(this.lastPlayer, this.lastTime);
+    if (this.scene && this.lastPlayer) this.draw(this.lastPlayer, this.lastTime, this.lastCombat);
   }
 
   load(world, objects, enemies, level) {
@@ -120,7 +123,14 @@ export class Renderer {
     this.scene.add(mesh);
   }
 
-  draw(player, time) {
+  project(x, y, z) {
+    const result = this.projected.set(x, y, z).project(this.camera);
+    return result.z >= -1 && result.z <= 1 && Math.abs(result.x) < 1.1 && Math.abs(result.y) < 1.1
+      ? result : null;
+  }
+
+  draw(player, time, combat = null) {
+    this.lastCombat = combat;
     this.lastPlayer = player;
     this.lastTime = time;
     this.camera.position.set(player.x, config.eyeHeight + player.height + (player.bob || 0), player.z);
@@ -136,5 +146,6 @@ export class Renderer {
     this.portalMaterial.opacity = 0.56 + Math.sin(time * 2.8) * 0.13;
     this.models.draw(this.objects, this.enemies, time);
     this.renderer.render(this.scene, this.camera);
+    if (combat) this.viewWeapon.draw(this.renderer, player, combat, this.camera.aspect);
   }
 }

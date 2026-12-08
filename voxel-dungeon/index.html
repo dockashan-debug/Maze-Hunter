@@ -26,7 +26,50 @@
       <span class="crosshair" aria-hidden="true"></span>
       <div id="prompt" class="prompt" hidden><kbd>E</kbd> <span></span></div>
       <p id="message" class="message" role="status"></p>
+      <div id="damage-numbers" aria-hidden="true"></div>
+      <div class="combat-bar">
+        <span id="held-item">Fists</span>
+        <div id="hotbar" class="slot-grid" aria-label="Hotbar"></div>
+      </div>
     </div>
+
+    <section id="inventory" class="inventory-overlay" role="dialog" aria-modal="true" aria-labelledby="inventory-title" aria-hidden="true" inert>
+      <div class="inventory-panel">
+        <header class="inventory-header">
+          <h2 id="inventory-title">Inventory</h2>
+          <span class="inventory-balance">Gold <b id="inventory-coins">0</b></span>
+          <button id="inventory-close" type="button">Close <kbd>E</kbd></button>
+        </header>
+        <div class="inventory-content">
+          <section class="gear-panel" aria-label="Equipment">
+            <div id="character-preview" class="character-preview" aria-label="Delver preview" role="img">
+              <i class="voxel-head"></i><i class="voxel-body"></i>
+              <i class="voxel-arm left"></i><i class="voxel-arm right"></i>
+              <i class="voxel-leg left"></i><i class="voxel-leg right"></i>
+            </div>
+            <div class="armor-stat">Armor <b id="armor-rating">0</b></div>
+            <div id="equipment-grid" class="equipment-grid"></div>
+          </section>
+          <section class="pack-panel">
+            <h3>Backpack</h3>
+            <div id="pack-grid" class="slot-grid" aria-label="Backpack"></div>
+            <h3>Hotbar</h3>
+            <div id="inventory-hotbar" class="slot-grid" aria-label="Hotbar slots"></div>
+            <div class="item-inspection">
+              <div id="item-details"><strong></strong><small></small><p></p><p></p></div>
+              <div class="item-actions" aria-label="Item actions">
+                <button id="item-use" type="button">Use</button>
+                <button id="item-equip" type="button">Equip</button>
+                <button id="item-split" type="button">Split</button>
+                <button id="item-move" type="button">Move</button>
+                <button id="item-drop" type="button">Drop</button>
+              </div>
+            </div>
+            <p id="inventory-status" role="status"></p>
+          </section>
+        </div>
+      </div>
+    </section>
 
     <section class="overlay" id="menu" aria-labelledby="menu-title">
       <div class="menu-content">
@@ -55,7 +98,11 @@
         <span>Mouse Look</span>
         <span><kbd>Shift</kbd> Sprint</span>
         <span><kbd>Space</kbd> Jump</span>
-        <span><kbd>E</kbd> Interact</span>
+        <span><kbd>E</kbd> Interact / inventory</span>
+        <span><kbd>I</kbd> Inventory</span>
+        <span>Left click Attack</span>
+        <span><kbd>1–9</kbd> / Scroll Hotbar</span>
+        <span><kbd>F</kbd> Use item</span>
         <span><kbd>Esc</kbd> Pause</span>
       </footer>
     </section>

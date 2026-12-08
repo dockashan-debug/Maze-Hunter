@@ -6,12 +6,15 @@ export class Enemies {
     this.active = world.placements.slice(12, 13 + level).map((point, index) => {
       const [dx, dz] = neighbors.find(([x, z]) => !world.isSolid(point.x + x, point.z + z));
       return { ...point, home: point, patrol: { x: point.x + dx, z: point.z + dz },
-        outbound: true, idle: index * 0.5, alert: false, yaw: 0 };
+        id: index, health: 25 + level * 5, hitTime: 0, outbound: true, idle: index * 0.5, alert: false, yaw: 0 };
     });
   }
 
   update(player, world, dt, damage) {
     for (const enemy of this.active) {
+      if (!enemy.health) continue;
+      enemy.hitTime = Math.max(0, enemy.hitTime - dt);
+      if (enemy.hitTime > 0.08) continue;
       const distance = Math.hypot(player.x - enemy.x, player.z - enemy.z);
       enemy.alert = distance < 4.1 && world.canSee(enemy, player);
       if (enemy.alert && distance < 0.7) {

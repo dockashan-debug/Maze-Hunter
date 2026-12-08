@@ -24,6 +24,11 @@ export class Player {
     this.pitch += (this.targetPitch - this.pitch) * blend;
   }
 
+  settleLook() {
+    this.targetYaw = this.yaw;
+    this.targetPitch = this.pitch;
+  }
+
   update(input, world, dt) {
     const forward = input.axis('KeyS', 'KeyW');
     const side = input.axis('KeyA', 'KeyD');
