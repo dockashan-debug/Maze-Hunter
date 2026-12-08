@@ -1,10 +1,13 @@
+import { cellKey } from './DungeonValidation.js';
 import { Tiles } from './Materials.js';
 
 export class VoxelWorld {
   constructor(dungeon) {
     Object.assign(this, dungeon);
     this.tiles[Math.floor(this.door.z)][Math.floor(this.door.x)] = Tiles.door;
-    this.tiles[Math.floor(this.secret.z)][Math.floor(this.secret.x)] = Tiles.secret;
+    for (const secret of this.secrets ?? [this.secret]) {
+      this.tiles[Math.floor(secret.z)][Math.floor(secret.x)] = Tiles.secret;
+    }
   }
 
   tileAt(x, z) {
@@ -12,7 +15,12 @@ export class VoxelWorld {
   }
 
   isSolid(x, z) {
-    return this.tileAt(x, z) !== Tiles.floor;
+    const tile = this.tileAt(x, z);
+    return tile !== Tiles.floor && tile !== Tiles.lava;
+  }
+
+  elevationAt(x, z) {
+    return this.elevations?.get(cellKey(x, z)) ?? 0;
   }
 
   open({ x, z }) {

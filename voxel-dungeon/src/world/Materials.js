@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export const Tiles = Object.freeze({ wall: 0, floor: 1, door: 2, secret: 3 });
+export const Tiles = Object.freeze({ wall: 0, floor: 1, door: 2, secret: 3, lava: 4 });
 
 export function seededRandom(seed) {
   return () => {

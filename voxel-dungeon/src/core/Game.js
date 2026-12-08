@@ -3,15 +3,18 @@ import { Combat } from '../gameplay/Combat.js';
 import { DungeonAudio } from '../gameplay/Audio.js';
 import { Enemies } from '../gameplay/Enemies.js';
 import { activate, createObjects, findInteraction, interactionPrompt } from '../gameplay/Interactions.js';
+import { Hazards } from '../gameplay/Hazards.js';
 import { Inventory } from '../gameplay/Inventory.js';
 import { items } from '../gameplay/Items.js';
 import { dropPoint, GroundLoot } from '../gameplay/Loot.js';
 import { readRun, readSettings, writeRun, writeSettings } from '../gameplay/Save.js';
 import { fits } from '../player/Collision.js';
 import { Player } from '../player/Player.js';
+import { DungeonMap } from '../ui/DungeonMap.js';
 import { HUD } from '../ui/HUD.js';
 import { InventoryView } from '../ui/InventoryView.js';
 import { Menu } from '../ui/Menu.js';
+import { generateLegacyDungeon } from '../world/LegacyDungeon.js';
 import { generateDungeon } from '../world/DungeonGenerator.js';
 import { VoxelWorld } from '../world/VoxelWorld.js';
 import { Input } from './Input.js';
@@ -20,6 +23,11 @@ import { Renderer } from './Renderer.js';
 export class Game {
   constructor(canvas) {
     this.app = canvas.parentElement;
+    const options = new URLSearchParams(window.location.search);
+    const requestedSeed = options.get('seed');
+    const seed = Number(requestedSeed);
+    this.requestedSeed = /^\d+$/.test(requestedSeed ?? '') && seed <= 0xffffffff ? seed : null;
+    this.map = new DungeonMap(options.get('debug') === '1');
     this.renderer = new Renderer(canvas);
     this.audio = new DungeonAudio();
     this.settings = readSettings();
@@ -35,6 +43,7 @@ export class Game {
       onSelect: index => this.selectSlot(index),
       onScroll: direction => this.selectSlot(this.inventory.selected + direction),
       onUse: () => this.useItem(this.inventory.selected),
+      onMap: () => this.map.toggle(),
     });
     this.hud = new HUD();
     this.inventoryView = new InventoryView({
@@ -54,7 +63,7 @@ export class Game {
       this.audio.setVolume(this.settings.volume);
       if (!writeSettings(this.settings)) this.menu.error.textContent = 'Settings could not be saved in this browser.';
     });
-    this.loadLevel({ seed: 4242, level: 1 });
+    this.loadLevel({ seed: this.requestedSeed ?? 4242, level: 1 });
     this.show('menu');
     window.addEventListener('pagehide', () => {
       if (this.state === 'playing' || this.state === 'inventory') this.save();
@@ -69,11 +78,12 @@ export class Game {
     return crypto.getRandomValues(new Uint32Array(1))[0];
   }
 
-  loadLevel({ seed, level, coins = 0, keys = 0, bag, health = config.maxHealth, position, used = [], drops, defeated }) {
+  loadLevel({ seed, level, coins = 0, keys = 0, bag, health = config.maxHealth, position, used = [], drops, defeated, generation = 2 }) {
     this.seed = seed;
     this.level = level;
+    this.generation = generation;
     this.inventory = new Inventory(coins, keys, bag);
-    this.world = new VoxelWorld(generateDungeon(seed));
+    this.world = new VoxelWorld(generation === 1 ? generateLegacyDungeon(seed) : generateDungeon(seed, level));
     this.objects = createObjects(this.world, level);
     for (const object of this.objects) {
       if (object.type === 'portal' || !used.includes(object.id)) continue;
@@ -83,6 +93,7 @@ export class Game {
     this.player = new Player(position && fits(this.world, position.x, position.z, config.playerRadius)
       ? position : this.world.start);
     this.player.health = health;
+    this.player.ground = this.world.elevationAt(this.player.x, this.player.z);
     this.enemies = new Enemies(this.world, level);
     this.combat = new Combat();
     this.combat.equip(this.inventory.weapon);
@@ -90,13 +101,15 @@ export class Game {
       for (const enemy of this.enemies.active) if (defeated.includes(enemy.id)) enemy.health = 0;
     }
     this.loot = new GroundLoot(this.objects, this.world, drops);
+    this.hazards = new Hazards(this.world, this.objects);
+    this.map.load(this.world, seed, level);
     this.hud.clearHits();
     this.inventoryView.updateHotbar(this.inventory);
     this.saveTimer = 0;
     this.accumulator = 0;
     this.hurtTimer = position ? 1 : 0;
     this.notices = [];
-    this.renderer.load(this.world, this.objects, this.enemies.active, level);
+    this.renderer.load(this.world, this.objects, this.enemies.active, level, this.hazards.devices);
     const firstTorch = this.world.torches[0];
     this.menuCamera = {
       x: this.world.start.x + 0.6, z: this.world.start.z + 0.59, height: -0.09, pitch: 0.035,
@@ -112,7 +125,7 @@ export class Game {
       const capture = this.input.lock();
       this.audio.unlock();
       await capture;
-      if (mode === 'new') this.loadLevel({ seed: this.newSeed(), level: 1 });
+      if (mode === 'new') this.loadLevel({ seed: this.requestedSeed ?? this.newSeed(), level: 1 });
       if (mode === 'continue') this.loadLevel(this.savedRun);
       this.input.clear();
       this.show('playing');
@@ -132,7 +145,10 @@ export class Game {
     this.state = state;
     this.hud.root.hidden = state !== 'playing';
     this.inventoryView.show(state === 'inventory', this.inventory);
-    if (state !== 'playing') this.hud.clearHits();
+    if (state !== 'playing') {
+      this.hud.clearHits();
+      this.map.hide();
+    }
     this.menu.show(state, message, Boolean(this.savedRun));
     if (state === 'paused' && this.saveFailed) this.menu.error.textContent = 'This browser could not save your run for a reload.';
     if (state !== 'playing') {
@@ -160,7 +176,7 @@ export class Game {
   save() {
     if (!this.player.health) return;
     const { x, z, yaw, pitch, health } = this.player;
-    this.savedRun = { seed: this.seed, level: this.level, ...this.inventory.snapshot(), health,
+    this.savedRun = { seed: this.seed, level: this.level, generation: this.generation, ...this.inventory.snapshot(), health,
       position: { x, z, yaw, pitch },
       used: this.objects.filter(item => item.used && item.type !== 'loot').map(item => item.id),
       drops: this.loot.snapshot(), defeated: this.enemies.active.filter(enemy => !enemy.health).map(enemy => enemy.id),
@@ -190,12 +206,17 @@ export class Game {
   };
 
   descend = () => {
+    if (this.enemies.active.some(enemy => enemy.guardian && enemy.health)) {
+      this.notify('Defeat the vault guardian to open the portal.');
+      return;
+    }
     const { coins, bag } = this.inventory.snapshot();
     if (this.level === config.levels) {
       this.finish('victory', `You escaped with ${coins} ${coins === 1 ? 'coin' : 'coins'}.`);
       return;
     }
-    this.loadLevel({ seed: this.newSeed(), level: this.level + 1, coins, bag, health: this.player.health });
+    const seed = (this.seed + Math.imul(this.level, 0x9e3779b9)) >>> 0;
+    this.loadLevel({ seed, level: this.level + 1, coins, bag, health: this.player.health });
     this.notify(`Depth ${this.level}`);
     this.save();
   };
@@ -273,13 +294,21 @@ export class Game {
     const result = this.combat.attack(this.player, this.world, this.enemies.active, this.inventory.bonus);
     if (!result) return;
     this.audio.effect(result.sound);
-    if (result.hit) {
+    if (!result.hit) {
+      const wall = findInteraction(this.objects.filter(object => object.breakable), this.player, this.world);
+      if (!wall || Math.hypot(wall.x - this.player.x, wall.z - this.player.z) > items[this.combat.weapon].range) return;
+      wall.cracks = (wall.cracks ?? 0) + result.damage;
       this.audio.effect('strike');
-      this.hud.hit(result.hit, result.damage, performance.now() / 1000);
-      if (!result.hit.health) {
-        this.notify('Sentinel defeated');
-        this.save();
-      }
+      if (wall.cracks >= 15) {
+        if (activate(wall, this)) this.save();
+      } else this.notify('The cracked stone shifts.');
+      return;
+    }
+    this.audio.effect('strike');
+    this.hud.hit(result.hit, result.damage, performance.now() / 1000);
+    if (!result.hit.health) {
+      this.notify(result.hit.guardian ? 'Vault guardian defeated' : 'Sentinel defeated');
+      this.save();
     }
   }
 
@@ -304,10 +333,7 @@ export class Game {
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
     this.notices = this.notices.filter(notice => notice.expiresAt > time);
     this.enemies.update(this.player, this.world, dt, this.damage);
-    if (this.player.height < 0.14 && this.objects.some(object => object.type === 'trap' && !object.used &&
-      Math.hypot(object.x - this.player.x, object.z - this.player.z) < 0.42)) {
-      this.damage(22, 'You stepped on spikes.');
-    }
+    this.hazards.update(this.player, dt, this);
     this.app.classList.toggle('hurt', this.hurtTimer > 0.76);
     const torchDistance = Math.min(...this.world.torches.map(torch => Math.hypot(torch.x - this.player.x, torch.z - this.player.z)));
     this.audio.torch(torchDistance, time);
@@ -328,7 +354,10 @@ export class Game {
     const time = timestamp / 1000;
     const delta = Math.min(time - (this.lastTime ?? time), 0.075);
     this.lastTime = time;
-    if (this.state === 'playing') this.update(delta, time);
+    if (this.state === 'playing') {
+      this.update(delta, time);
+      this.map.draw(this.player, this.objects, time);
+    }
     if (this.state === 'playing' || time - (this.lastDraw ?? 0) >= 1 / 30) {
       this.renderer.draw(this.state === 'menu' ? this.menuCamera : this.player, time, this.state === 'playing' ? this.combat : null);
       if (this.state === 'playing') this.hud.drawHits(time, (x, y, z) => this.renderer.project(x, y, z));

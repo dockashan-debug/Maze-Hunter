@@ -41,13 +41,17 @@ export class Models {
   build(items, enemies) {
     this.items = new Map();
     for (const item of items) {
-      if (item.type === 'portal' || item.type === 'loot') continue;
+      if (item.type === 'portal' || item.type === 'loot' || item.hazardId !== undefined) continue;
       const group = this.group(item);
       this.items.set(item.id, group);
       group.rotation.y = item.rotation ?? 0;
       switch (item.type) {
         case 'secret':
-          this.block(group, 'moss', 0, 1.3, 0, 1, 2.6, 1);
+          this.block(group, 'moss', 0, 1.3, 0, 0.975, 2.59, 0.975);
+          for (const side of [-1, 1]) {
+            this.block(group, 'slate', 0.22, 1.18, side * 0.493, 0.16, 0.052, 0.018);
+            this.block(group, 'slate', 0.26, 1.24, side * 0.493, 0.048, 0.15, 0.018);
+          }
           break;
         case 'door':
           this.block(group, 'woodDark', 0, 1.15, 0, 1, 2.3, 0.15);
@@ -105,6 +109,12 @@ export class Models {
         this.block(group, 'slate', side * 0.135, 0.235, 0, 0.19, 0.43, 0.21);
         this.block(group, 'ember', side * 0.095, 1.14, 0.18, 0.07, 0.058, 0.04);
       }
+      if (enemy.guardian) {
+        group.scale.setScalar(1.2);
+        this.block(group, 'gold', 0, 0.87, 0.174, 0.18, 0.14, 0.04);
+        this.block(group, 'iron', -0.19, 1.31, 0, 0.09, 0.2, 0.13);
+        this.block(group, 'iron', 0.19, 1.31, 0, 0.09, 0.2, 0.13);
+      }
       for (const part of group.children) part.userData.normal = part.material;
       return group;
     });
@@ -112,7 +122,7 @@ export class Models {
 
   group({ x, z }) {
     const group = new THREE.Group();
-    group.position.set(x, 0, z);
+    group.position.set(x, this.renderer.world.elevationAt(x, z), z);
     this.renderer.scene.add(group);
     return group;
   }
@@ -165,7 +175,7 @@ export class Models {
         const progress = collecting ? Math.max(0, (time - item.pickedAt) / 0.26) : 0;
         const rising = Math.max(0, 1 - (time - (item.spawnedAt ?? -1)) / 0.38);
         model.rotation.y = time * 1.8;
-        model.position.y = Math.sin(time * 3 + item.id) * 0.053 + progress * 0.43 + Math.sin(rising * Math.PI) * 0.36;
+        model.position.y = this.renderer.world.elevationAt(item.x, item.z) + Math.sin(time * 3 + item.id) * 0.053 + progress * 0.43 + Math.sin(rising * Math.PI) * 0.36;
         model.scale.setScalar(1 - progress * 0.92);
       }
     }
@@ -179,7 +189,7 @@ export class Models {
     const transform = this.shadowTransform;
     this.contacts.concat(enemies).forEach((item, index) => {
       const size = item.health === 0 || item.used && item.type !== 'chest' ? 0 : item.type === 'chest' ? 1.0 : 0.68;
-      transform.position.set(item.x, 0.012, item.z);
+      transform.position.set(item.x, this.renderer.world.elevationAt(item.x, item.z) + 0.012, item.z);
       transform.scale.set(size, 1, size);
       transform.updateMatrix();
       this.shadows.setMatrixAt(index, transform.matrix);
@@ -189,7 +199,8 @@ export class Models {
     enemies.forEach((enemy, index) => {
       const model = this.enemies[index];
       model.visible = enemy.health > 0;
-      model.position.set(enemy.x, enemy.idle > 0 && !enemy.alert ? 0 : Math.abs(Math.sin(time * 10 + index)) * 0.045, enemy.z);
+      const bob = enemy.idle > 0 && !enemy.alert ? 0 : Math.abs(Math.sin(time * 10 + index)) * 0.045;
+      model.position.set(enemy.x, this.renderer.world.elevationAt(enemy.x, enemy.z) + bob, enemy.z);
       model.rotation.y = enemy.yaw;
       for (const part of model.children) part.material = enemy.hitTime > 0.13 ? this.hitMaterial : part.userData.normal;
     });

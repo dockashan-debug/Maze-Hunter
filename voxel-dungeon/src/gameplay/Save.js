@@ -30,7 +30,7 @@ export function readRun() {
     !run.position || !['x', 'z', 'yaw', 'pitch'].every(key => Number.isFinite(run.position[key])) ||
     Math.abs(run.position.pitch) >= Math.PI / 2 ||
     !Array.isArray(run.used) || !run.used.every(id => Number.isInteger(id) && id >= 0)) return null;
-  return run;
+  return { ...run, generation: run.generation === 2 ? 2 : 1 };
 }
 
 export function writeRun(run) {

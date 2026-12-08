@@ -13,6 +13,7 @@ export function chestLoot(seed, chest) {
   const random = seededRandom((seed ^ Math.imul(chest.id + 1, 2654435761)) >>> 0);
   const { gold: [low, high], rolls, weights } = tables[chest.rarity];
   const result = new Map([['coin', low + Math.floor(random() * (high - low + 1))]]);
+  if (chest.armory) result.set('knife', 1);
   const choices = Object.entries(weights);
   for (let i = 0; i < rolls; i++) {
     let cursor = random() * choices.reduce((sum, [, weight]) => sum + weight, 0);

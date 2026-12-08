@@ -29,6 +29,7 @@ export class Input {
         KeyE: actions.onInteract,
         KeyI: actions.onInventory,
         KeyF: actions.onUse,
+        KeyM: actions.onMap,
       }[event.code];
       if (!action && !number) return;
       event.preventDefault();

@@ -8,6 +8,7 @@ export class Player {
     this.targetPitch = this.pitch;
     this.health = config.maxHealth;
     this.height = 0;
+    this.ground = 0;
     this.verticalSpeed = 0;
     this.walkPhase = 0;
     this.stepDistance = 0;
@@ -42,6 +43,8 @@ export class Player {
 
     moveWithCollision(this, world, (side * cos - forward * sin) * scale,
       (-side * sin - forward * cos) * scale, config.playerRadius);
+    const surface = world.elevationAt(this.x, this.z);
+    this.ground += (surface - this.ground) * (1 - Math.exp(-23 * dt));
     if (input.jumpRequested) {
       if (this.height === 0) this.verticalSpeed = 3.8;
       input.jumpRequested = false;

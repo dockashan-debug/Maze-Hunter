@@ -1,4 +1,7 @@
 const effects = {
+  plate: [[98, 0.15, 'triangle', 0.14], [220, 0.16, 'noise', 0.08]],
+  warning: [[410, 0.15, 'triangle', 0.09], [320, 0.16, 'triangle', 0.1, 0.16]],
+  fall: [[74, 0.28, 'noise', 0.2], [58, 0.28, 'triangle', 0.13]],
   punch: [[120, 0.11, 'noise', 0.13]],
   stab: [[560, 0.12, 'noise', 0.08]],
   slash: [[360, 0.18, 'noise', 0.11]],

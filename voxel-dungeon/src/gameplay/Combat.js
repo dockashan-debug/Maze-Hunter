@@ -28,7 +28,7 @@ export class Combat {
     const dx = -Math.sin(player.yaw) * cosPitch;
     const dz = -Math.cos(player.yaw) * cosPitch;
     const dy = Math.sin(player.pitch);
-    const eye = config.eyeHeight + player.height + (player.bob || 0);
+    const eye = config.eyeHeight + player.height + (player.ground ?? 0) + (player.bob || 0);
     let hit;
     let closest = weapon.range;
 
@@ -36,10 +36,10 @@ export class Combat {
       if (!enemy.health || !world.canSee(player, enemy)) continue;
       const x = enemy.x - player.x;
       const z = enemy.z - player.z;
-      const y = 1.08 - eye;
+      const y = (enemy.guardian ? 1.29 : 1.08) + (world.elevationAt?.(enemy.x, enemy.z) ?? 0) - eye;
       const along = x * dx + y * dy + z * dz;
       if (along < 0) continue;
-      const radius = 0.56;
+      const radius = enemy.guardian ? 0.68 : 0.56;
       const offset = x * x + y * y + z * z - along * along;
       if (offset > radius * radius) continue;
       const reach = Math.max(0, along - Math.sqrt(radius * radius - offset));

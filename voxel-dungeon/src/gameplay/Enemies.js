@@ -1,12 +1,14 @@
 import { moveWithCollision } from '../player/Collision.js';
-import { neighbors } from '../world/DungeonGenerator.js';
+import { neighbors } from '../world/DungeonValidation.js';
+import { Tiles } from '../world/Materials.js';
 
 export class Enemies {
   constructor(world, level) {
-    this.active = world.placements.slice(12, 13 + level).map((point, index) => {
-      const [dx, dz] = neighbors.find(([x, z]) => !world.isSolid(point.x + x, point.z + z));
+    const spawns = world.enemySpawns ?? world.placements.slice(12, 13 + level);
+    this.active = spawns.map((point, index) => {
+      const [dx, dz] = neighbors.find(([x, z]) => world.tileAt(point.x + x, point.z + z) === Tiles.floor) ?? [0, 0];
       return { ...point, home: point, patrol: { x: point.x + dx, z: point.z + dz },
-        id: index, health: 25 + level * 5, hitTime: 0, outbound: true, idle: index * 0.5, alert: false, yaw: 0 };
+        id: index, health: point.guardian ? 65 : 25 + level * 5, hitTime: 0, outbound: true, idle: index * 0.5, alert: false, yaw: 0 };
     });
   }
 
@@ -16,9 +18,9 @@ export class Enemies {
       enemy.hitTime = Math.max(0, enemy.hitTime - dt);
       if (enemy.hitTime > 0.08) continue;
       const distance = Math.hypot(player.x - enemy.x, player.z - enemy.z);
-      enemy.alert = distance < 4.1 && world.canSee(enemy, player);
+      enemy.alert = distance < (enemy.guardian ? 6 : 4.1) && world.canSee(enemy, player);
       if (enemy.alert && distance < 0.7) {
-        damage(13, 'A stone sentinel struck you.');
+        damage(enemy.guardian ? 16 : 13, enemy.guardian ? 'The vault guardian struck you.' : 'A stone sentinel struck you.');
         continue;
       }
 

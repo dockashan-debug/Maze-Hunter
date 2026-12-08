@@ -7,6 +7,13 @@ const prompts = {
 };
 
 export function createObjects(world, level) {
+  if (world.content) {
+    return [
+      { type: 'portal', ...world.exit }, { type: 'door', ...world.door },
+      { type: 'key', ...world.key }, ...world.secrets.map(secret => ({ type: 'secret', ...secret })),
+      ...world.content,
+    ].map((object, id) => ({ ...object, id, used: false }));
+  }
   const { placements } = world;
   const entries = [
     ['portal', world.exit], ['door', world.door], ['secret', world.secret], ['key', world.key],
@@ -35,7 +42,7 @@ export function findInteraction(objects, player, world) {
     const dz = object.z - player.z;
     const distance = Math.hypot(dx, dz);
     const dy = (object.type === 'door' || object.type === 'secret' || object.type === 'portal' ? 1.2 : 0.55) -
-      (config.eyeHeight + player.height);
+      (config.eyeHeight + player.height + (player.ground ?? 0)) + world.elevationAt(object.x, object.z);
     const aim = (dx * viewX + dz * viewZ + dy * viewY) / Math.hypot(distance, dy);
     if (distance > config.interactionRange || (distance > 0.5 && aim < 0.33)) continue;
     if (!world.canSee(player, object, true)) continue;
@@ -75,7 +82,7 @@ export function activate(object, { world, inventory, audio, descend, notify, ope
     case 'secret':
       world.open(object);
       audio.effect('door');
-      notify('Secret chamber discovered');
+      notify('Concealed passage opened');
       break;
     case 'key':
       inventory.keys = 1;
