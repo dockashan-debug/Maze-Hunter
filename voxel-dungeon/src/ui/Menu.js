@@ -1,3 +1,9 @@
+const checkpointMessages = {
+  corrupt: 'The saved run is damaged and could not be loaded.',
+  unsupported: 'This saved run requires a different game version.',
+  unavailable: 'The browser could not access the saved run.',
+};
+
 export class Menu {
   root = document.querySelector('#menu');
   title = document.querySelector('#menu-title');
@@ -5,7 +11,8 @@ export class Menu {
   error = document.querySelector('#menu-error');
   panel = document.querySelector('#settings-panel');
   settingsInputs = Object.fromEntries(['volume', 'sensitivity'].map(id => [id, document.getElementById(id)]));
-  buttons = Object.fromEntries(['start', 'continue', 'resume', 'restart', 'settings', 'home']
+  buttons = Object.fromEntries(['start', 'continue', 'resume', 'restart', 'settings', 'home',
+    'cancel-replacement', 'confirm-replacement']
     .map(id => [id, document.getElementById(id)]));
 
   constructor(actions, settings, updateSettings) {
@@ -23,30 +30,39 @@ export class Menu {
       });
     }
     document.querySelector('#settings-back').addEventListener('click', () => {
-      this.show(this.previous, '', this.hasRun);
+      this.show(this.previous, '', this.checkpoint);
       this.buttons.settings.focus();
     });
   }
 
   openSettings(state) {
     this.previous = state;
-    this.show('settings', '', this.hasRun);
+    this.show('settings', '', this.checkpoint);
     this.settingsInputs.volume.focus();
   }
 
-  show(state, message = '', hasRun = false) {
+  show(state, message = '', checkpoint = {}) {
+    const { status = 'missing', feedback, resumeUnsaved, graphicsBlocked } = checkpoint;
     const content = {
-      menu: ['Voxel Dungeon', 'Find your way through the torchlit ruins.', ['start', 'continue', 'settings']],
+      menu: ['Voxel Dungeon', 'Find your way through the torchlit ruins.',
+        ['start', 'continue', ...(resumeUnsaved ? ['resume'] : []), 'settings']],
+      'confirm-replacement': ['Start over?', message, ['cancel-replacement', 'confirm-replacement']],
       paused: ['Paused', 'Your descent can wait.', ['resume', 'restart', 'settings', 'home']],
       victory: ['You escaped', message, ['start', 'home']],
       settings: ['Settings', '', []],
       defeated: ['You fell', message, ['restart', 'home']],
     }[state];
-    this.hasRun = hasRun;
-    this.buttons.continue.disabled = !hasRun;
+    this.checkpoint = checkpoint;
+    this.buttons.continue.disabled = status !== 'ready' || Boolean(graphicsBlocked);
+    for (const id of ['start', 'resume', 'restart', 'confirm-replacement']) {
+      this.buttons[id].disabled = Boolean(graphicsBlocked);
+    }
     this.root.hidden = state === 'playing' || state === 'inventory';
     this.panel.hidden = state !== 'settings';
-    this.error.textContent = '';
+    const statusMessage = state === 'menu' ? checkpointMessages[status] : '';
+    const resumeMessage = state === 'menu' && resumeUnsaved && status === 'ready'
+      ? 'Resume keeps this run. Continue loads the last saved checkpoint.' : '';
+    this.error.textContent = [statusMessage, state !== 'settings' && feedback, resumeMessage].filter(Boolean).join(' ');
     if (!content) return;
     if (state === 'menu') {
       const accent = document.createElement('span');

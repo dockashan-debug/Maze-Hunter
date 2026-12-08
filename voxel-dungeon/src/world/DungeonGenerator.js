@@ -191,14 +191,14 @@ function build(seed, level) {
   };
 }
 
-export function generateDungeon(seed, level = 1) {
+export function generateDungeon(seed, level = 1, buildCandidate = build) {
   for (let attempt = 0; attempt < generationAttempts; attempt++) {
-    const candidate = build((seed + Math.imul(attempt, 0x9e3779b9)) >>> 0, level);
-    if (candidate && validateDungeon(candidate).length === 0) return { ...candidate, seed, attempt };
+    const candidate = buildCandidate((seed + Math.imul(attempt, 0x9e3779b9)) >>> 0, level);
+    if (candidate && validateDungeon(candidate, level).length === 0) return { ...candidate, seed, attempt };
   }
   // A bounded, validated fallback keeps a run playable even when all candidates fail.
-  const fallback = build(4242, level);
-  if (fallback && validateDungeon(fallback).length === 0) {
+  const fallback = buildCandidate(4242, level);
+  if (fallback && validateDungeon(fallback, level).length === 0) {
     return { ...fallback, seed, attempt: generationAttempts };
   }
   throw new Error(`Could not validate dungeon seed ${seed} at depth ${level}`);

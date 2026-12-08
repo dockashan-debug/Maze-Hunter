@@ -5,6 +5,7 @@ export const config = Object.freeze({
   eyeHeight: 1.52,
   ceilingHeight: 2.6,
   maxHealth: 100,
+  hurtRecovery: 1,
   levels: 3,
   interactionRange: 1.85,
   fixedStep: 1 / 120,

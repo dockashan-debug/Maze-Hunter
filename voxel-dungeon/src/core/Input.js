@@ -1,3 +1,5 @@
+import { RuntimeFailure } from './RuntimeFailure.js';
+
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight']);
 
 export class Input {
@@ -5,6 +7,7 @@ export class Input {
   mouseX = 0;
   mouseY = 0;
   jumpRequested = false;
+  captureRequested = false;
 
   constructor(canvas, actions) {
     this.canvas = canvas;
@@ -14,13 +17,13 @@ export class Input {
         if (!event.repeat) actions.onEscape();
         return;
       }
-      if (!this.locked) {
+      if (!this.locked || !this.captureRequested) {
         if (!event.repeat && (event.code === 'KeyE' || event.code === 'KeyI')) actions.onInventoryClose?.();
         return;
       }
       if (movement.has(event.code)) {
         event.preventDefault();
-        this.keys.add(event.code);
+        if (!event.repeat) this.keys.add(event.code);
         return;
       }
       const number = /^Digit([1-9])$/.exec(event.code);
@@ -39,33 +42,43 @@ export class Input {
     });
     document.addEventListener('keyup', event => this.keys.delete(event.code));
     document.addEventListener('mousemove', event => {
-      if (!this.locked) return;
+      if (!this.locked || !this.captureRequested) return;
       this.mouseX += event.movementX || 0;
       this.mouseY += event.movementY || 0;
     });
     document.addEventListener('mousedown', event => {
-      if (this.locked && event.button === 0) {
+      if (this.locked && this.captureRequested && event.button === 0) {
         event.preventDefault();
         actions.onAttack?.();
       }
     });
     document.addEventListener('wheel', event => {
-      if (!this.locked || !event.deltaY) return;
+      if (!this.locked || !this.captureRequested || !event.deltaY) return;
       event.preventDefault();
       if (performance.now() < (this.nextScroll ?? 0)) return;
       this.nextScroll = performance.now() + 75;
       actions.onScroll?.(Math.sign(event.deltaY));
     }, { passive: false });
     document.addEventListener('pointerlockchange', () => {
-      if (this.locked) return;
-      this.clear();
+      if (this.locked) {
+        if (this.captureRequested) this.pendingLock?.finish();
+        else document.exitPointerLock();
+        return;
+      }
+      this.release();
       actions.onUnlock();
     });
-    window.addEventListener('blur', () => {
-      this.clear();
-      requestAnimationFrame(() => {
-        if (!document.hasFocus()) actions.onUnlock();
-      });
+    document.addEventListener('pointerlockerror', event => {
+      this.pendingLock?.finish(new RuntimeFailure('pointer-lock', event));
+    });
+    const interrupt = () => {
+      this.release();
+      actions.onUnlock();
+    };
+    window.addEventListener('blur', interrupt);
+    window.addEventListener('focus', () => this.clear());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) interrupt();
     });
   }
 
@@ -73,27 +86,48 @@ export class Input {
     return document.pointerLockElement === this.canvas;
   }
 
+  get active() {
+    return this.captureRequested && this.locked;
+  }
+
   lock() {
-    if (this.locked) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const finish = error => {
-        clearTimeout(timeout);
-        document.removeEventListener('pointerlockchange', changed);
-        document.removeEventListener('pointerlockerror', failed);
-        if (error) reject(error);
-        else resolve();
-      };
-      const changed = () => { if (this.locked) finish(); };
-      const failed = () => finish(new Error('Mouse capture was denied'));
-      const timeout = setTimeout(() => finish(new Error('Mouse capture timed out')), 1800);
-      document.addEventListener('pointerlockchange', changed);
-      document.addEventListener('pointerlockerror', failed);
-      try {
-        this.canvas.requestPointerLock()?.catch(finish);
-      } catch (error) {
-        finish(error);
-      }
+    if (this.pendingLock) return this.pendingLock.promise;
+    if (this.locked) {
+      return this.captureRequested ? Promise.resolve() : Promise.reject(new RuntimeFailure('pointer-interrupted'));
+    }
+
+    this.captureRequested = true;
+    let resolveLock, rejectLock;
+    const promise = new Promise((resolve, reject) => {
+      resolveLock = resolve;
+      rejectLock = reject;
     });
+    const finish = error => {
+      if (this.pendingLock?.promise !== promise) return;
+      clearTimeout(timeout);
+      this.pendingLock = null;
+      if (error) {
+        this.captureRequested = false;
+        rejectLock(error);
+      } else resolveLock();
+    };
+    const failed = error => finish(new RuntimeFailure('pointer-lock', error));
+    const timeout = setTimeout(() => failed(new Error('Pointer lock timed out')), 1800);
+    this.pendingLock = { promise, finish };
+    try {
+      this.canvas.requestPointerLock()?.catch(failed);
+    } catch (error) {
+      failed(error);
+    }
+    return promise;
+  }
+
+  release() {
+    const shouldExit = this.captureRequested && this.locked;
+    this.captureRequested = false;
+    this.pendingLock?.finish(new RuntimeFailure('pointer-interrupted'));
+    this.clear();
+    if (shouldExit) document.exitPointerLock();
   }
 
   clear() {

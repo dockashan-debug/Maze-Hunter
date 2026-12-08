@@ -1,0 +1,10 @@
+{
+  "seed": 4242,
+  "level": 1,
+  "coins": 81,
+  "keys": 0,
+  "health": 77,
+  "position": { "x": 5.5, "z": 5.5, "yaw": 0, "pitch": 0 },
+  "used": [2, 4, 6, 12],
+  "defeated": [1]
+}

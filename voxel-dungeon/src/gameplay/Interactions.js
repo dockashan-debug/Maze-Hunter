@@ -41,11 +41,12 @@ export function findInteraction(objects, player, world) {
     const dx = object.x - player.x;
     const dz = object.z - player.z;
     const distance = Math.hypot(dx, dz);
-    const dy = (object.type === 'door' || object.type === 'secret' || object.type === 'portal' ? 1.2 : 0.55) -
+    const wallTarget = object.type === 'door' || object.type === 'secret';
+    const dy = (wallTarget || object.type === 'portal' ? 1.2 : 0.55) -
       (config.eyeHeight + player.height + (player.ground ?? 0)) + world.elevationAt(object.x, object.z);
     const aim = (dx * viewX + dz * viewZ + dy * viewY) / Math.hypot(distance, dy);
     if (distance > config.interactionRange || (distance > 0.5 && aim < 0.33)) continue;
-    if (!world.canSee(player, object, true)) continue;
+    if (!world.canSee(player, object, wallTarget)) continue;
     const score = distance - aim * 0.5;
     if (score < bestScore) {
       best = object;

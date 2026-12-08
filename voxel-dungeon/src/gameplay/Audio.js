@@ -1,3 +1,5 @@
+import { RuntimeFailure } from '../core/RuntimeFailure.js';
+
 const effects = {
   plate: [[98, 0.15, 'triangle', 0.14], [220, 0.16, 'noise', 0.08]],
   warning: [[410, 0.15, 'triangle', 0.09], [320, 0.16, 'triangle', 0.1, 0.16]],
@@ -15,32 +17,68 @@ const effects = {
   chest: [[130, 0.27, 'triangle', 0.15], [520, 0.22, 'sine', 0.14, 0.12], [780, 0.35, 'sine', 0.14, 0.2]],
   hurt: [[98, 0.26, 'sawtooth', 0.12], [180, 0.21, 'noise', 0.2]],
 };
+const hazardCues = new Set(['plate', 'warning', 'fall']);
+export const warningCueDuration = Math.max(...effects.warning.map(([, duration, , , delay = 0]) => duration + delay));
 
 export class DungeonAudio {
-  unlock() {
-    if (!window.AudioContext) return;
-    if (!this.context) {
-      this.context = new AudioContext();
-      this.master = this.context.createGain();
-      this.master.gain.value = this.volume ?? 0.65;
-      this.master.connect(this.context.destination);
-      this.noise = this.context.createBuffer(1, this.context.sampleRate * 2, this.context.sampleRate);
-      const samples = this.noise.getChannelData(0);
-      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+  hazardSources = new Set();
 
-      const source = this.context.createBufferSource();
-      source.buffer = this.noise;
-      source.loop = true;
-      const filter = this.context.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 450;
-      this.ambience = this.context.createGain();
-      this.ambience.gain.value = 0;
-      source.connect(filter).connect(this.ambience).connect(this.master);
-      source.start();
+  constructor(onFailure) {
+    this.onFailure = onFailure;
+  }
+
+  unlock() {
+    if (this.initializationFailed || this.resuming) return;
+    if (!this.context) {
+      let context;
+      try {
+        context = new window.AudioContext();
+        const master = context.createGain();
+        master.gain.value = this.volume ?? 0.65;
+        master.connect(context.destination);
+        const noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+        const samples = noise.getChannelData(0);
+        for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+
+        const source = context.createBufferSource();
+        source.buffer = noise;
+        source.loop = true;
+        const filter = context.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 450;
+        const ambience = context.createGain();
+        ambience.gain.value = 0;
+        source.connect(filter).connect(ambience).connect(master);
+        source.start();
+        Object.assign(this, { context, master, noise, ambience });
+      } catch (error) {
+        this.initializationFailed = true;
+        if (context) Promise.resolve().then(() => context.close()).catch(() => {});
+        this.onFailure(new RuntimeFailure('audio-init', error));
+        return;
+      }
     }
 
-    this.context.resume().catch(() => {});
+    if (this.context.state === 'running') {
+      if (this.resumeFailed) this.onFailure(null);
+      this.resumeFailed = false;
+      return;
+    }
+    this.resuming = true;
+    return this.resume();
+  }
+
+  async resume() {
+    try {
+      await this.context.resume();
+      if (this.resumeFailed) this.onFailure(null);
+      this.resumeFailed = false;
+    } catch (error) {
+      if (!this.resumeFailed) this.onFailure(new RuntimeFailure('audio-resume', error));
+      this.resumeFailed = true;
+    } finally {
+      this.resuming = null;
+    }
   }
 
   setVolume(volume) {
@@ -49,13 +87,13 @@ export class DungeonAudio {
   }
 
   torch(distance, time) {
-    if (!this.ambience) return;
+    if (this.context?.state !== 'running') return;
     const gain = Math.max(0, 1 - distance / 6) * (0.065 + 0.021 * Math.sin(time * 21));
     this.ambience.gain.setTargetAtTime(gain, this.context.currentTime, 0.08);
   }
 
   effect(name) {
-    if (!this.context) return;
+    if (this.context?.state !== 'running') return false;
     for (const [frequency, duration, type, volume, delay = 0] of effects[name]) {
       const start = this.context.currentTime + delay;
       const envelope = this.context.createGain();
@@ -78,8 +116,18 @@ export class DungeonAudio {
         source.frequency.exponentialRampToValueAtTime(frequency * 0.68, start + duration);
         source.connect(envelope);
       }
+      if (hazardCues.has(name)) {
+        this.hazardSources.add(source);
+        source.onended = () => this.hazardSources.delete(source);
+      }
       source.start(start);
       source.stop(start + duration);
     }
+    return true;
+  }
+
+  stopHazardCues() {
+    for (const source of this.hazardSources) source.stop();
+    this.hazardSources.clear();
   }
 }

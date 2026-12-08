@@ -9,11 +9,11 @@ export class Inventory {
     this.keys = keys;
     this.slots = Array.from({ length: slotCount }, (_, index) => {
       const stack = saved?.slots?.[index];
-      return validStack(stack) && stack.id !== 'coin' ? { ...stack } : null;
+      return validStack(stack) && stack.id !== 'coin' ? structuredClone(stack) : null;
     });
     this.gear = Object.fromEntries(equipmentSlots.map(slot => {
       const stack = saved?.gear?.[slot];
-      return [slot, validStack(stack) && items[stack.id].slot === slot ? { ...stack } : null];
+      return [slot, validStack(stack) && items[stack.id].slot === slot ? structuredClone(stack) : null];
     }));
     this.select(Number.isInteger(saved?.selected) ? saved.selected : 0);
   }
@@ -123,6 +123,7 @@ export class Inventory {
   }
 
   snapshot() {
-    return { coins: this.coins, keys: this.keys, bag: { slots: this.slots, gear: this.gear, selected: this.selected } };
+    const bag = structuredClone({ slots: this.slots, gear: this.gear, selected: this.selected });
+    return { coins: this.coins, keys: this.keys, bag };
   }
 }

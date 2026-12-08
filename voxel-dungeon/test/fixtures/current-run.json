@@ -1,0 +1,19 @@
+{
+  "generation": 2,
+  "seed": 4242,
+  "level": 3,
+  "coins": 126,
+  "keys": 0,
+  "health": 68,
+  "position": { "x": 8.5, "z": 55.5, "yaw": -0.15, "pitch": 0 },
+  "used": [1, 2, 3, 5, 6, 14],
+  "defeated": [0, 5],
+  "bag": {
+    "slots": [null, { "id": "sword", "quantity": 1 }, { "id": "potion", "quantity": 2 }],
+    "gear": { "weapon": { "id": "knife", "quantity": 1 }, "chest": { "id": "chestplate", "quantity": 1 } },
+    "selected": 2
+  },
+  "drops": [
+    { "id": 1003, "type": "loot", "itemId": "potion", "quantity": 1, "x": 35.5, "z": 19.5, "blocked": false }
+  ]
+}

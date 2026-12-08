@@ -1,10 +1,11 @@
+import { config } from '../config.js';
 import { Tiles } from './Materials.js';
 
 export const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 export const cellKey = (x, z) => Math.floor(z) * 100 + Math.floor(x);
 const cell = ({ x, z }) => cellKey(x, z);
 
-export function validateDungeon(dungeon) {
+export function validateDungeon(dungeon, level) {
   const { tiles, start, key, door, exit, secrets, rooms, passages, hazards, content, enemySpawns, lava } = dungeon;
   const errors = [];
   const at = ({ x, z }) => tiles[Math.floor(z)]?.[Math.floor(x)];
@@ -36,6 +37,9 @@ export function validateDungeon(dungeon) {
   if (!key || !beforeGate.has(cell(key)) || !beside(door, beforeGate)) errors.push('Gate or key unreachable with locks closed');
   const unlocked = flood(blockedSecrets);
   if (!unlocked.has(cell(exit))) errors.push('Exit has no safe route after unlocking the gate');
+  if (level === config.levels && !enemySpawns.some(spawn => spawn.guardian && unlocked.has(cell(spawn)))) {
+    errors.push('Final depth lacks a reachable vault guardian');
+  }
   if (flood([doorCell], point => [Tiles.floor, Tiles.lava].includes(at(point))).has(cell(exit))) errors.push('Exit bypasses the gate');
   for (const room of rooms) {
     if (!withoutLocks.has(cell(room))) errors.push(`No safe path to room ${room.id}`);

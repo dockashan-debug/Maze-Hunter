@@ -80,9 +80,13 @@ export class ViewWeapon {
       this.mount.position.x -= arc * (heavy ? 0.47 : 0.32);
     }
     for (const [id, model] of this.weapons) model.visible = id === weapon;
+    const { autoClear } = renderer;
     renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(this.scene, this.camera);
-    renderer.autoClear = true;
+    try {
+      renderer.clearDepth();
+      renderer.render(this.scene, this.camera);
+    } finally {
+      renderer.autoClear = autoClear;
+    }
   }
 }

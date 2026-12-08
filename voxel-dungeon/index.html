@@ -10,7 +10,7 @@
 </head>
 <body>
   <main id="app">
-    <canvas id="dungeon" aria-label="First-person dungeon view"></canvas>
+    <canvas id="dungeon" tabindex="-1" aria-label="First-person dungeon view"></canvas>
     <div id="hud" hidden>
       <div class="hud-top">
         <div class="vitals">
@@ -38,13 +38,14 @@
       <canvas width="360" height="360" aria-label="Top-down dungeon layout"></canvas>
       <p>Blue start · Green exit · Gold loot · Orange hazards · Purple secrets</p>
     </aside>
-    <section id="inventory" class="inventory-overlay" role="dialog" aria-modal="true" aria-labelledby="inventory-title" aria-hidden="true" inert>
+    <dialog id="inventory" class="inventory-overlay" aria-labelledby="inventory-title" aria-describedby="inventory-help">
       <div class="inventory-panel">
         <header class="inventory-header">
           <h2 id="inventory-title">Inventory</h2>
           <span class="inventory-balance">Gold <b id="inventory-coins">0</b></span>
-          <button id="inventory-close" type="button">Close <kbd>E</kbd></button>
+          <button id="inventory-close" type="button" autofocus>Close <kbd>E</kbd></button>
         </header>
+        <p id="inventory-help">Arrow keys navigate slots. Enter or Space selects. Escape returns to pause.</p>
         <div class="inventory-content">
           <section class="gear-panel" aria-label="Equipment">
             <div id="character-preview" class="character-preview" aria-label="Delver preview" role="img">
@@ -53,28 +54,33 @@
               <i class="voxel-leg left"></i><i class="voxel-leg right"></i>
             </div>
             <div class="armor-stat">Armor <b id="armor-rating">0</b></div>
-            <div id="equipment-grid" class="equipment-grid"></div>
+            <div id="equipment-grid" class="equipment-grid" role="group" aria-label="Equipment slots"></div>
           </section>
           <section class="pack-panel">
             <h3>Backpack</h3>
-            <div id="pack-grid" class="slot-grid" aria-label="Backpack"></div>
+            <div id="pack-grid" class="slot-grid" role="group" aria-label="Backpack"></div>
             <h3>Hotbar</h3>
-            <div id="inventory-hotbar" class="slot-grid" aria-label="Hotbar slots"></div>
+            <div id="inventory-hotbar" class="slot-grid" role="group" aria-label="Hotbar slots"></div>
             <div class="item-inspection">
-              <div id="item-details"><strong></strong><small></small><p></p><p></p></div>
-              <div class="item-actions" aria-label="Item actions">
-                <button id="item-use" type="button">Use</button>
-                <button id="item-equip" type="button">Equip</button>
-                <button id="item-split" type="button">Split</button>
-                <button id="item-move" type="button">Move</button>
-                <button id="item-drop" type="button">Drop</button>
+              <div id="item-details">
+                <span class="item-detail-label">Selected slot</span>
+                <strong id="item-name"></strong><small></small><p></p><p></p>
+              </div>
+              <div class="item-actions" role="group" aria-label="Item actions" aria-describedby="item-name item-availability">
+                <button id="item-use" type="button" aria-describedby="item-name">Use</button>
+                <button id="item-equip" type="button" aria-describedby="item-name">Equip</button>
+                <button id="item-split" type="button" aria-describedby="item-name">Split</button>
+                <button id="item-move" type="button" aria-describedby="item-name">Move</button>
+                <button id="item-drop" type="button" aria-describedby="item-name">Drop</button>
               </div>
             </div>
+            <p id="item-availability"></p>
             <p id="inventory-status" role="status"></p>
+            <p id="item-preview" aria-hidden="true"></p>
           </section>
         </div>
       </div>
-    </section>
+    </dialog>
 
     <section class="overlay" id="menu" aria-labelledby="menu-title">
       <div class="menu-content">
@@ -88,6 +94,8 @@
           <button id="restart" type="button" hidden>Restart</button>
           <button id="settings" type="button" hidden>Settings</button>
           <button id="home" type="button" hidden>Main Menu</button>
+          <button id="cancel-replacement" type="button" hidden>Cancel</button>
+          <button id="confirm-replacement" type="button" hidden>Start over</button>
         </div>
         <div id="settings-panel" hidden>
           <label for="volume">Master volume <output id="volume-value"></output></label>

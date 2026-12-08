@@ -15,7 +15,7 @@ test('seeded layouts validate across 512 seeds and all depths', () => {
     const seed = Math.imul(index, 131093) >>> 0;
     for (let level = 1; level <= 3; level++) {
       const layout = generateDungeon(seed, level);
-      assert.deepEqual(validateDungeon(layout), [], `seed ${seed}, depth ${level}`);
+      assert.deepEqual(validateDungeon(layout, level), [], `seed ${seed}, depth ${level}`);
       assert(layout.attempt < 8, `unexpected fallback: seed ${seed}, depth ${level}`);
       assert.equal(layout.secrets.length, 2);
       assert(layout.lava.length > 10);
@@ -72,7 +72,8 @@ test('unversioned saves keep the legacy layout and object IDs', () => {
     globalThis.localStorage = { getItem: () => JSON.stringify({
       seed: 4242, level: 1, keys: 0, coins: 8, health: 84, position: { x: 5.5, z: 5.5, yaw: 0, pitch: 0 }, used: [4],
     }) };
-    const run = readRun();
+    const { status, run } = readRun();
+    assert.equal(status, 'ready');
     assert.equal(run.generation, 1);
     const legacy = new VoxelWorld(generateLegacyDungeon(run.seed));
     assert.equal(legacy.tiles.length, 28);

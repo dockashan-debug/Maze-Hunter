@@ -38,12 +38,12 @@ export class Models {
     this.shadowTransform = new THREE.Object3D();
   }
 
-  build(items, enemies) {
-    this.items = new Map();
+  build(scene, world, items, enemies) {
+    const itemModels = new Map();
     for (const item of items) {
       if (item.type === 'portal' || item.type === 'loot' || item.hazardId !== undefined) continue;
-      const group = this.group(item);
-      this.items.set(item.id, group);
+      const group = this.group(scene, world, item);
+      itemModels.set(item.id, group);
       group.rotation.y = item.rotation ?? 0;
       switch (item.type) {
         case 'secret':
@@ -94,14 +94,13 @@ export class Models {
       }
     }
 
-    this.dynamic = new Set();
-    this.contacts = items.filter(item => ['chest', 'health', 'coin', 'key'].includes(item.type));
-    this.shadows = new THREE.InstancedMesh(this.shadowGeometry, this.shadowMaterial, this.contacts.length + enemies.length);
-    this.shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.shadows.frustumCulled = false;
-    this.renderer.scene.add(this.shadows);
-    this.enemies = enemies.map(enemy => {
-      const group = this.group(enemy);
+    const contacts = items.filter(item => ['chest', 'health', 'coin', 'key'].includes(item.type));
+    const shadows = new THREE.InstancedMesh(this.shadowGeometry, this.shadowMaterial, contacts.length + enemies.length);
+    shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    shadows.frustumCulled = false;
+    scene.add(shadows);
+    const enemyModels = enemies.map(enemy => {
+      const group = this.group(scene, world, enemy);
       this.block(group, 'slate', 0, 0.67, 0, 0.44, 0.55, 0.31);
       this.block(group, 'iron', 0, 1.11, 0, 0.39, 0.36, 0.34);
       for (const side of [-1, 1]) {
@@ -118,12 +117,13 @@ export class Models {
       for (const part of group.children) part.userData.normal = part.material;
       return group;
     });
+    return { itemModels, enemyModels, contacts, shadows, dynamic: new Set() };
   }
 
-  group({ x, z }) {
+  group(scene, world, { x, z }) {
     const group = new THREE.Group();
-    group.position.set(x, this.renderer.world.elevationAt(x, z), z);
-    this.renderer.scene.add(group);
+    group.position.set(x, world.elevationAt(x, z), z);
+    scene.add(group);
     return group;
   }
 
@@ -151,17 +151,19 @@ export class Models {
     }
   }
 
-  draw(objects, enemies, time) {
+  draw(view, time) {
+    const { scene, world, objects, enemies, models } = view;
+    const { itemModels, enemyModels, contacts, shadows, dynamic } = models;
     const remaining = new Set();
     for (const item of objects) {
-      let model = this.items.get(item.id);
+      let model = itemModels.get(item.id);
       if (item.type === 'loot') {
         remaining.add(item.id);
         if (!model) {
-          model = this.group(item);
+          model = this.group(scene, world, item);
           this.pickup(model, item.itemId);
-          this.items.set(item.id, model);
-          this.dynamic.add(item.id);
+          itemModels.set(item.id, model);
+          dynamic.add(item.id);
         }
       }
       if (!model) continue;
@@ -175,32 +177,32 @@ export class Models {
         const progress = collecting ? Math.max(0, (time - item.pickedAt) / 0.26) : 0;
         const rising = Math.max(0, 1 - (time - (item.spawnedAt ?? -1)) / 0.38);
         model.rotation.y = time * 1.8;
-        model.position.y = this.renderer.world.elevationAt(item.x, item.z) + Math.sin(time * 3 + item.id) * 0.053 + progress * 0.43 + Math.sin(rising * Math.PI) * 0.36;
+        model.position.y = world.elevationAt(item.x, item.z) + Math.sin(time * 3 + item.id) * 0.053 + progress * 0.43 + Math.sin(rising * Math.PI) * 0.36;
         model.scale.setScalar(1 - progress * 0.92);
       }
     }
-    for (const id of this.dynamic) {
+    for (const id of dynamic) {
       if (remaining.has(id)) continue;
-      this.items.get(id).removeFromParent();
-      this.items.delete(id);
-      this.dynamic.delete(id);
+      itemModels.get(id).removeFromParent();
+      itemModels.delete(id);
+      dynamic.delete(id);
     }
 
     const transform = this.shadowTransform;
-    this.contacts.concat(enemies).forEach((item, index) => {
+    contacts.concat(enemies).forEach((item, index) => {
       const size = item.health === 0 || item.used && item.type !== 'chest' ? 0 : item.type === 'chest' ? 1.0 : 0.68;
-      transform.position.set(item.x, this.renderer.world.elevationAt(item.x, item.z) + 0.012, item.z);
+      transform.position.set(item.x, world.elevationAt(item.x, item.z) + 0.012, item.z);
       transform.scale.set(size, 1, size);
       transform.updateMatrix();
-      this.shadows.setMatrixAt(index, transform.matrix);
+      shadows.setMatrixAt(index, transform.matrix);
     });
-    this.shadows.instanceMatrix.needsUpdate = true;
+    shadows.instanceMatrix.needsUpdate = true;
 
     enemies.forEach((enemy, index) => {
-      const model = this.enemies[index];
+      const model = enemyModels[index];
       model.visible = enemy.health > 0;
-      const bob = enemy.idle > 0 && !enemy.alert ? 0 : Math.abs(Math.sin(time * 10 + index)) * 0.045;
-      model.position.set(enemy.x, this.renderer.world.elevationAt(enemy.x, enemy.z) + bob, enemy.z);
+      const bob = enemy.moving ? Math.abs(Math.sin(time * 10 + index)) * 0.045 : 0;
+      model.position.set(enemy.x, world.elevationAt(enemy.x, enemy.z) + bob, enemy.z);
       model.rotation.y = enemy.yaw;
       for (const part of model.children) part.material = enemy.hitTime > 0.13 ? this.hitMaterial : part.userData.normal;
     });

@@ -1,37 +1,57 @@
 import { config } from '../config.js';
 import { Combat } from '../gameplay/Combat.js';
 import { DungeonAudio } from '../gameplay/Audio.js';
-import { Enemies } from '../gameplay/Enemies.js';
-import { activate, createObjects, findInteraction, interactionPrompt } from '../gameplay/Interactions.js';
+import { activate, findInteraction, interactionPrompt } from '../gameplay/Interactions.js';
 import { Hazards } from '../gameplay/Hazards.js';
 import { Inventory } from '../gameplay/Inventory.js';
 import { items } from '../gameplay/Items.js';
 import { dropPoint, GroundLoot } from '../gameplay/Loot.js';
-import { readRun, readSettings, writeRun, writeSettings } from '../gameplay/Save.js';
-import { fits } from '../player/Collision.js';
+import { createLevel, currentGeneration, readRun, readSettings, restoreRun, writeRun, writeSettings } from '../gameplay/Save.js';
 import { Player } from '../player/Player.js';
 import { DungeonMap } from '../ui/DungeonMap.js';
 import { HUD } from '../ui/HUD.js';
 import { InventoryView } from '../ui/InventoryView.js';
 import { Menu } from '../ui/Menu.js';
-import { generateLegacyDungeon } from '../world/LegacyDungeon.js';
-import { generateDungeon } from '../world/DungeonGenerator.js';
-import { VoxelWorld } from '../world/VoxelWorld.js';
 import { Input } from './Input.js';
 import { Renderer } from './Renderer.js';
+import { RuntimeFailure, runtimeMessage } from './RuntimeFailure.js';
+
+const saveMessages = {
+  quota: 'Checkpoint could not be saved because browser storage is full.',
+  unavailable: 'Checkpoint could not be saved because browser storage is unavailable.',
+  invalid: 'Invalid checkpoint data was not saved.',
+  failed: 'Checkpoint could not be saved.',
+};
 
 export class Game {
   constructor(canvas) {
     this.app = canvas.parentElement;
+    this.descend = this.descend.bind(this);
     const options = new URLSearchParams(window.location.search);
     const requestedSeed = options.get('seed');
     const seed = Number(requestedSeed);
     this.requestedSeed = /^\d+$/.test(requestedSeed ?? '') && seed <= 0xffffffff ? seed : null;
     this.map = new DungeonMap(options.get('debug') === '1');
-    this.renderer = new Renderer(canvas);
-    this.audio = new DungeonAudio();
+    this.graphicsStatus = 'ready';
+    this.renderer = new Renderer(canvas, {
+      onContextLost: () => this.graphicsLost(),
+      onContextRestored: () => this.graphicsRestored(),
+    });
+    this.audio = new DungeonAudio(error => {
+      if (error) console.warn(error);
+      this.audioFeedback = error ? runtimeMessage(error) : '';
+    });
     this.settings = readSettings();
-    this.savedRun = readRun();
+    const checkpoint = readRun();
+    this.savedRun = checkpoint.run ?? null;
+    this.checkpointStatus = checkpoint.status;
+    this.checkpointFeedback = '';
+    this.checkpointBelongsToRun = false;
+    this.runActive = false;
+    if (checkpoint.error) {
+      console.warn(checkpoint.error);
+      this.runtimeFeedback = runtimeMessage(checkpoint.error);
+    }
     this.audio.setVolume(this.settings.volume);
     this.input = new Input(canvas, {
       onEscape: () => this.escape(),
@@ -48,14 +68,17 @@ export class Game {
     this.hud = new HUD();
     this.inventoryView = new InventoryView({
       close: () => this.closeInventory(),
+      escape: () => this.escape(),
       move: (from, to, split) => this.changeInventory(this.inventory.move(from, to, split)),
       equip: slot => this.changeInventory(this.inventory.toggleEquip(slot)),
       use: slot => this.useItem(slot),
       drop: (slot, half) => this.dropItem(slot, half),
     });
     this.menu = new Menu({
-      start: () => this.start('new'), continue: () => this.start('continue'),
-      resume: () => this.start('resume'), restart: () => this.start('new'),
+      start: () => this.requestNewRun('start'), continue: () => this.start('continue'),
+      resume: () => this.start('resume'), restart: () => this.requestNewRun('restart'),
+      'cancel-replacement': () => this.cancelReplacement(),
+      'confirm-replacement': event => this.confirmReplacement(event),
       settings: () => this.menu.openSettings(this.state),
       home: () => this.show('menu'),
     }, this.settings, (id, value) => {
@@ -68,9 +91,6 @@ export class Game {
     window.addEventListener('pagehide', () => {
       if (this.state === 'playing' || this.state === 'inventory') this.save();
     });
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.pause();
-    });
     requestAnimationFrame(this.frame);
   }
 
@@ -78,89 +98,210 @@ export class Game {
     return crypto.getRandomValues(new Uint32Array(1))[0];
   }
 
-  loadLevel({ seed, level, coins = 0, keys = 0, bag, health = config.maxHealth, position, used = [], drops, defeated, generation = 2 }) {
-    this.seed = seed;
-    this.level = level;
-    this.generation = generation;
-    this.inventory = new Inventory(coins, keys, bag);
-    this.world = new VoxelWorld(generation === 1 ? generateLegacyDungeon(seed) : generateDungeon(seed, level));
-    this.objects = createObjects(this.world, level);
-    for (const object of this.objects) {
-      if (object.type === 'portal' || !used.includes(object.id)) continue;
-      object.used = true;
-      if (object.type === 'door' || object.type === 'secret') this.world.open(object);
+  loadLevel(params, restoredLevel) {
+    let next, view;
+    try {
+      next = this.prepareLevel(params, restoredLevel);
+      view = this.renderer.load(next.world, next.objects, next.enemies.active, next.level, next.hazards.devices, next.player);
+      this.map.load(next.world, next.seed, next.level);
+      this.inventoryView.updateHotbar(next.inventory);
+      this.hud.clearHits();
+      if (!this.renderer.available) throw new RuntimeFailure('graphics-lost');
+    } catch (error) {
+      if (view) {
+        this.renderer.disposeScene(view.scene);
+        if (this.world) {
+          try {
+            this.map.load(this.world, this.seed, this.level);
+            this.inventoryView.updateHotbar(this.inventory);
+          } catch (rollbackError) {
+            console.warn(rollbackError);
+          }
+        }
+      }
+      throw error instanceof RuntimeFailure ? error : new RuntimeFailure('level-init', error);
     }
-    this.player = new Player(position && fits(this.world, position.x, position.z, config.playerRadius)
-      ? position : this.world.start);
-    this.player.health = health;
-    this.player.ground = this.world.elevationAt(this.player.x, this.player.z);
-    this.enemies = new Enemies(this.world, level);
-    this.combat = new Combat();
-    this.combat.equip(this.inventory.weapon);
-    if (Array.isArray(defeated)) {
-      for (const enemy of this.enemies.active) if (defeated.includes(enemy.id)) enemy.health = 0;
-    }
-    this.loot = new GroundLoot(this.objects, this.world, drops);
-    this.hazards = new Hazards(this.world, this.objects);
-    this.map.load(this.world, seed, level);
-    this.hud.clearHits();
-    this.inventoryView.updateHotbar(this.inventory);
-    this.saveTimer = 0;
-    this.accumulator = 0;
-    this.hurtTimer = position ? 1 : 0;
-    this.notices = [];
-    this.renderer.load(this.world, this.objects, this.enemies.active, level, this.hazards.devices);
-    const firstTorch = this.world.torches[0];
-    this.menuCamera = {
-      x: this.world.start.x + 0.6, z: this.world.start.z + 0.59, height: -0.09, pitch: 0.035,
-    };
-    this.menuCamera.yaw = Math.atan2(this.menuCamera.x - firstTorch.x, this.menuCamera.z - firstTorch.z) + 0.34;
-    this.renderer.draw(this.player, 0);
+
+    this.renderer.commit(view);
+    Object.assign(this, next);
   }
 
-  async start(mode) {
-    if (this.starting) return;
+  prepareLevel({ seed, level, coins = 0, keys = 0, bag, health = config.maxHealth, position, drops,
+    generation = currentGeneration }, { world, objects, enemies } = createLevel(seed, level, generation)) {
+    const inventory = new Inventory(coins, keys, bag);
+    const player = new Player(position ?? world.start);
+    player.health = health;
+    player.ground = world.elevationAt(player.x, player.z);
+    const combat = new Combat();
+    combat.equip(inventory.weapon);
+    const loot = new GroundLoot(objects, world, drops);
+    const hazards = new Hazards(world, objects);
+    const firstTorch = world.torches[0];
+    const menuCamera = {
+      x: world.start.x + 0.6, z: world.start.z + 0.59, height: -0.09, pitch: 0.035,
+    };
+    menuCamera.yaw = Math.atan2(menuCamera.x - firstTorch.x, menuCamera.z - firstTorch.z) + 0.34;
+    return { seed, level, generation, inventory, world, objects, enemies, player, combat, loot, hazards,
+      menuCamera, saveTimer: 0, accumulator: 0, hurtTimer: position ? 1 : 0, notices: [] };
+  }
+
+  requestNewRun(button) {
+    const allowed = button === 'restart' ? ['paused', 'defeated'] : ['menu', 'victory'];
+    if (this.starting || !allowed.includes(this.state)) return;
+    if (!this.runActive && this.checkpointStatus === 'missing') return this.start('new');
+
+    this.replacement = { state: this.state, message: this.screenMessage, button };
+    let message = 'Starting over replaces your current run.';
+    if (this.savedRun) message = 'Starting over replaces your saved checkpoint once the new run is saved.';
+    else if (this.checkpointStatus === 'unavailable') {
+      message = 'Browser storage could not be checked. Starting over may replace an existing checkpoint.';
+    } else if (this.checkpointStatus !== 'missing') {
+      message = 'Starting over replaces the unreadable checkpoint once the new run is saved.';
+    }
+    this.show('confirm-replacement', message);
+  }
+
+  cancelReplacement() {
+    if (!this.replacement) return;
+    const { state, message, button } = this.replacement;
+    this.replacement = null;
+    this.show(state, message);
+    this.menu.buttons[button].focus();
+  }
+
+  confirmReplacement(event) {
+    if (!this.replacement || event?.detail > 1) return;
+    if (!this.renderer.available) {
+      this.graphicsLost();
+      return;
+    }
+    const previous = this.replacement;
+    this.replacement = null;
+    return this.start('new', previous);
+  }
+
+  async start(mode, previous = null) {
+    if (this.starting || this.replacement || this.graphicsStatus === 'lost' || !this.renderer.available ||
+      (mode === 'continue' && !this.savedRun) || (mode === 'resume' && !this.runActive)) return;
+
     this.starting = true;
     try {
       const capture = this.input.lock();
       this.audio.unlock();
       await capture;
+      if (this.graphicsStatus === 'lost' || !this.renderer.available) throw new RuntimeFailure('graphics-lost');
+      if (!this.input.active) throw new RuntimeFailure('pointer-interrupted');
+
       if (mode === 'new') this.loadLevel({ seed: this.requestedSeed ?? this.newSeed(), level: 1 });
-      if (mode === 'continue') this.loadLevel(this.savedRun);
+      if (mode === 'continue') {
+        const checkpoint = restoreRun(this.savedRun);
+        if (checkpoint.error) throw checkpoint.error;
+        if (checkpoint.status !== 'ready') {
+          this.savedRun = null;
+          this.checkpointStatus = checkpoint.status;
+          this.show('menu');
+          return;
+        }
+        this.loadLevel(checkpoint.run, checkpoint.level);
+      }
+      if (mode === 'resume' && this.graphicsStatus === 'failed') this.drawRecoveredFrame();
+      this.graphicsStatus = 'ready';
+      this.runtimeFeedback = '';
+      this.lastTime = undefined;
       this.input.clear();
       this.show('playing');
-      if (mode !== 'resume') this.save();
+      this.runActive = true;
+      if (mode !== 'resume') {
+        this.checkpointBelongsToRun = mode === 'continue';
+        this.save();
+      }
     } catch (error) {
-      if (this.input.locked) document.exitPointerLock();
-      const message = 'Could not capture the mouse. Click to retry.';
-      if (this.state === 'inventory') this.inventoryView.setStatus(message);
-      else this.menu.error.textContent = message;
+      this.input.release();
+      if (previous && this.state === 'confirm-replacement') this.show(previous.state, previous.message);
+      if (!this.renderer.available || error.code === 'graphics-lost') {
+        this.graphicsLost();
+      } else {
+        const prefix = mode === 'new' && error.code === 'level-init' ? 'The new run could not be started. ' : '';
+        const message = prefix + runtimeMessage(error);
+        if (this.state === 'inventory') this.inventoryView.setStatus(message);
+        else this.menu.error.textContent = message;
+      }
       console.warn(error);
     } finally {
       this.starting = false;
     }
   }
 
-  show(state, message) {
-    this.state = state;
-    this.hud.root.hidden = state !== 'playing';
-    this.inventoryView.show(state === 'inventory', this.inventory);
-    if (state !== 'playing') {
-      this.hud.clearHits();
-      this.map.hide();
-    }
-    this.menu.show(state, message, Boolean(this.savedRun));
-    if (state === 'paused' && this.saveFailed) this.menu.error.textContent = 'This browser could not save your run for a reload.';
-    if (state !== 'playing') {
-      this.input.clear();
-      this.player.settleLook();
-      if (this.input.locked) document.exitPointerLock();
-      this.audio.torch(Infinity, 0);
+  graphicsLost() {
+    if (this.graphicsStatus === 'lost') return;
+    this.graphicsStatus = 'lost';
+    if (!this.player) return;
+    this.pauseAfterFailure(runtimeMessage(new RuntimeFailure('graphics-lost')));
+  }
+
+  drawRecoveredFrame() {
+    try {
+      this.renderer.resize();
+      this.renderer.draw(this.state === 'menu' ? this.menuCamera : this.player, this.lastTime ?? 0, null, this.hazards.time);
+      if (!this.renderer.available) throw new RuntimeFailure('graphics-lost');
+    } catch (error) {
+      throw error instanceof RuntimeFailure ? error : new RuntimeFailure('graphics-render', error);
     }
   }
 
+  graphicsRestored() {
+    if (!this.player) return;
+    try {
+      this.drawRecoveredFrame();
+      this.graphicsStatus = 'ready';
+      this.runtimeFeedback = this.state === 'paused' ? 'Graphics restored. Select Resume to continue.' : 'Graphics restored.';
+      this.show(this.state, this.screenMessage);
+    } catch (error) {
+      this.renderFailed(error);
+    }
+  }
+
+  pauseAfterFailure(message) {
+    this.runtimeFeedback = message;
+    this.show(['playing', 'inventory'].includes(this.state) ? 'paused' : this.state, this.screenMessage);
+  }
+
+  renderFailed(error) {
+    if (!this.renderer.available || error.code === 'graphics-lost') {
+      this.graphicsLost();
+      return;
+    }
+    console.warn(error);
+    this.graphicsStatus = 'failed';
+    this.pauseAfterFailure(runtimeMessage(new RuntimeFailure('graphics-render', error)));
+  }
+
+  show(state, message) {
+    this.state = state;
+    this.screenMessage = message;
+    this.hud.root.hidden = state !== 'playing';
+    if (state !== 'playing') {
+      this.input.release();
+      this.player.settleLook();
+      this.audio.torch(Infinity, 0);
+      this.audio.stopHazardCues?.();
+      this.hud.clearHits();
+      this.map.hide();
+    }
+    this.inventoryView.show(state === 'inventory', this.inventory);
+    this.menu.show(state, message, {
+      status: this.checkpointStatus,
+      feedback: [this.runtimeFeedback, this.checkpointFeedback, this.audioFeedback].filter(Boolean).join(' '),
+      graphicsBlocked: this.graphicsStatus === 'lost',
+      resumeUnsaved: this.runActive && Boolean(this.checkpointFeedback),
+    });
+    if (state === 'playing') this.renderer.canvas?.focus({ preventScroll: true });
+  }
+
   escape() {
-    if (this.state === 'inventory') {
+    if (this.state === 'confirm-replacement') {
+      this.cancelReplacement();
+    } else if (this.state === 'inventory') {
       this.show('paused');
     } else if (!this.menu.panel.hidden) {
       document.querySelector('#settings-back').click();
@@ -169,6 +310,10 @@ export class Game {
 
   pause() {
     if (this.state !== 'playing') return;
+    if (!this.renderer.available) {
+      this.graphicsLost();
+      return;
+    }
     this.save();
     this.show('paused');
   }
@@ -176,18 +321,37 @@ export class Game {
   save() {
     if (!this.player.health) return;
     const { x, z, yaw, pitch, health } = this.player;
-    this.savedRun = { seed: this.seed, level: this.level, generation: this.generation, ...this.inventory.snapshot(), health,
+    const run = { seed: this.seed, level: this.level, generation: this.generation, ...this.inventory.snapshot(), health,
       position: { x, z, yaw, pitch },
       used: this.objects.filter(item => item.used && item.type !== 'loot').map(item => item.id),
       drops: this.loot.snapshot(), defeated: this.enemies.active.filter(enemy => !enemy.health).map(enemy => enemy.id),
     };
     this.saveTimer = 8;
-    this.saveFailed = !writeRun(this.savedRun);
+    const result = writeRun(run, { world: this.world, objects: this.objects, enemies: this.enemies });
+    if (result === 'saved') {
+      this.savedRun = run;
+      this.checkpointStatus = 'ready';
+      this.checkpointBelongsToRun = true;
+      this.checkpointFeedback = '';
+    } else {
+      const previous = this.savedRun ? ' The last saved checkpoint is unchanged.' : '';
+      this.checkpointFeedback = saveMessages[result] + previous;
+    }
   }
 
   finish(state, message) {
-    this.savedRun = null;
-    writeRun(null);
+    this.runActive = false;
+    // An unsaved replacement cannot clear a checkpoint from a different run.
+    if (this.checkpointBelongsToRun) {
+      if (writeRun(null) === 'saved') {
+        this.savedRun = null;
+        this.checkpointStatus = 'missing';
+        this.checkpointFeedback = '';
+      } else {
+        this.checkpointFeedback = 'The checkpoint could not be cleared. It is still available from Continue.';
+      }
+    }
+    this.checkpointBelongsToRun = false;
     this.show(state, message);
   }
 
@@ -198,14 +362,14 @@ export class Game {
 
   damage = (amount, message) => {
     if (this.hurtTimer > 0) return;
-    this.hurtTimer = 1;
+    this.hurtTimer = config.hurtRecovery;
     this.player.health = Math.max(0, this.player.health - Math.max(1, amount - this.inventory.armor));
     this.audio.effect('hurt');
     this.notify(message);
     if (this.player.health) this.save();
   };
 
-  descend = () => {
+  descend() {
     if (this.enemies.active.some(enemy => enemy.guardian && enemy.health)) {
       this.notify('Defeat the vault guardian to open the portal.');
       return;
@@ -216,10 +380,17 @@ export class Game {
       return;
     }
     const seed = (this.seed + Math.imul(this.level, 0x9e3779b9)) >>> 0;
-    this.loadLevel({ seed, level: this.level + 1, coins, bag, health: this.player.health });
+    try {
+      this.loadLevel({ seed, level: this.level + 1, coins, bag, health: this.player.health });
+    } catch (error) {
+      if (!this.renderer.available || error.code === 'graphics-lost') this.graphicsLost();
+      else this.notify(runtimeMessage(error), 4);
+      console.warn(error);
+      return;
+    }
     this.notify(`Depth ${this.level}`);
     this.save();
-  };
+  }
 
   openInventory() {
     if (this.state !== 'playing') return;
@@ -283,14 +454,14 @@ export class Game {
   };
 
   interact() {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || !this.input.active || !this.renderer.available) return;
     const target = findInteraction(this.objects, this.player, this.world);
     if (!target) this.openInventory();
     else if (activate(target, this)) this.save();
   }
 
   attack() {
-    if (this.state !== 'playing' || !this.input.locked) return;
+    if (this.state !== 'playing' || !this.input.active || !this.renderer.available) return;
     const result = this.combat.attack(this.player, this.world, this.enemies.active, this.inventory.bonus);
     if (!result) return;
     this.audio.effect(result.sound);
@@ -332,7 +503,7 @@ export class Game {
 
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
     this.notices = this.notices.filter(notice => notice.expiresAt > time);
-    this.enemies.update(this.player, this.world, dt, this.damage);
+    this.enemies.update(this.player, this.world, dt, this.damage, !this.hurtTimer);
     this.hazards.update(this.player, dt, this);
     this.app.classList.toggle('hurt', this.hurtTimer > 0.76);
     const torchDistance = Math.min(...this.world.torches.map(torch => Math.hypot(torch.x - this.player.x, torch.z - this.player.z)));
@@ -340,7 +511,7 @@ export class Game {
     this.hud.update({
       health: this.player.health, level: this.level, levels: config.levels, ...this.inventory,
       prompt: interactionPrompt(findInteraction(this.objects, this.player, this.world), this.inventory),
-      message: this.notices.map(notice => notice.text).join('\n'),
+      message: [this.checkpointFeedback, this.audioFeedback, ...this.notices.map(notice => notice.text)].filter(Boolean).join('\n'),
     });
     if (!this.player.health) {
       this.finish('defeated', 'The dungeon claimed another explorer.');
@@ -351,18 +522,42 @@ export class Game {
   }
 
   frame = timestamp => {
+    this.tick(timestamp);
+    requestAnimationFrame(this.frame);
+  };
+
+  tick(timestamp) {
     const time = timestamp / 1000;
     const delta = Math.min(time - (this.lastTime ?? time), 0.075);
     this.lastTime = time;
+    if (!this.renderer.available) {
+      this.graphicsLost();
+      return;
+    }
+    if (this.graphicsStatus !== 'ready') return;
     if (this.state === 'playing') {
-      this.update(delta, time);
-      this.map.draw(this.player, this.objects, time);
+      if (!this.input.active) {
+        this.pause();
+        return;
+      }
+      try {
+        this.update(delta, time);
+        this.map.draw(this.player, this.objects, time);
+      } catch (error) {
+        console.warn(error);
+        this.pauseAfterFailure(runtimeMessage(new RuntimeFailure('simulation', error)));
+        return;
+      }
     }
     if (this.state === 'playing' || time - (this.lastDraw ?? 0) >= 1 / 30) {
-      this.renderer.draw(this.state === 'menu' ? this.menuCamera : this.player, time, this.state === 'playing' ? this.combat : null);
-      if (this.state === 'playing') this.hud.drawHits(time, (x, y, z) => this.renderer.project(x, y, z));
-      this.lastDraw = time;
+      try {
+        this.renderer.draw(this.state === 'menu' ? this.menuCamera : this.player, time,
+          this.state === 'playing' ? this.combat : null, this.hazards.time);
+        if (this.state === 'playing') this.hud.drawHits(time, (x, y, z) => this.renderer.project(x, y, z));
+        this.lastDraw = time;
+      } catch (error) {
+        this.renderFailed(error);
+      }
     }
-    requestAnimationFrame(this.frame);
-  };
+  }
 }

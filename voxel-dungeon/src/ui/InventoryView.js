@@ -5,11 +5,22 @@ import { iconFor } from './ItemIcons.js';
 const labels = { helmet: 'Helmet', chest: 'Chest armor', legs: 'Leg armor', boots: 'Boots', weapon: 'Main weapon', accessory: 'Accessory' };
 const slots = Array.from({ length: slotCount }, (_, index) => index);
 const slotFrom = button => /^\d+$/.test(button.dataset.slot) ? Number(button.dataset.slot) : button.dataset.slot;
+const arrows = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+
+function availableActions(stack) {
+  const item = items[stack?.id];
+  return {
+    use: Boolean(item?.heal), equip: Boolean(item?.slot), split: stack?.quantity >= 2,
+    move: Boolean(stack), drop: Boolean(stack),
+  };
+}
 
 export class InventoryView {
   root = document.querySelector('#inventory');
   playBar = document.querySelector('#hotbar');
   details = document.querySelector('#item-details');
+  preview = document.querySelector('#item-preview');
+  availability = document.querySelector('#item-availability');
   status = document.querySelector('#inventory-status');
   closeButton = document.querySelector('#inventory-close');
   actionButtons = Object.fromEntries(['use', 'equip', 'drop', 'split', 'move'].map(action => [
@@ -43,7 +54,8 @@ export class InventoryView {
       if (!button) return;
       event.preventDefault();
       this.select(slotFrom(button));
-      this.doAction('split');
+      if (availableActions(this.inventory.get(this.selection)).split) this.doAction('split');
+      else this.render();
     });
     this.root.addEventListener('dragstart', event => {
       const button = event.target.closest('[data-slot]');
@@ -52,7 +64,6 @@ export class InventoryView {
         return;
       }
       this.dragged = slotFrom(button);
-      this.select(this.dragged);
       event.dataTransfer.setData('text/plain', button.getAttribute('aria-label'));
       event.dataTransfer.effectAllowed = 'move';
     });
@@ -71,22 +82,35 @@ export class InventoryView {
     });
     this.root.addEventListener('dragend', () => { this.dragged = undefined; });
     this.root.addEventListener('pointerover', event => {
+      if (event.pointerType === 'touch') return;
       const button = event.target.closest('[data-slot]');
-      if (button) this.describe(slotFrom(button));
+      this.hovered = button ? slotFrom(button) : undefined;
+      this.renderPreview();
     });
     this.root.addEventListener('pointerout', event => {
-      if (!event.relatedTarget?.closest?.('[data-slot]')) this.describe(this.selection);
+      if (!event.relatedTarget?.closest?.('[data-slot]')) {
+        this.hovered = undefined;
+        this.renderPreview();
+      }
     });
     this.root.addEventListener('focusin', event => {
       const button = event.target.closest('[data-slot]');
-      if (button) this.describe(slotFrom(button));
+      if (button) this.setTabStop(button);
+    });
+    this.root.addEventListener('keydown', event => this.onKeyDown(event));
+    this.root.addEventListener('cancel', event => {
+      event.preventDefault();
+      this.actions.escape();
     });
   }
 
   build(root, addresses, readOnly = false) {
     return addresses.map(slot => {
       const button = document.createElement(readOnly ? 'div' : 'button');
-      if (!readOnly) button.type = 'button';
+      if (!readOnly) {
+        button.type = 'button';
+        button.tabIndex = slot === addresses[0] ? 0 : -1;
+      }
       button.className = 'item-slot';
       button.dataset.slot = slot;
       const hint = document.createElement('span');
@@ -105,21 +129,70 @@ export class InventoryView {
   }
 
   show(visible, inventory) {
-    this.root.inert = !visible;
-    this.root.setAttribute('aria-hidden', String(!visible));
-    this.root.dataset.open = String(visible);
     this.inventory = inventory;
+    if (!visible && this.root.open) this.root.close();
     if (visible) {
-      this.select(inventory.selected);
+      const opening = !this.root.open;
+      if (opening) {
+        this.hovered = undefined;
+        this.dragged = undefined;
+        this.select(inventory.selected);
+      }
       this.render();
-      this.closeButton.focus({ preventScroll: true });
+      if (opening) {
+        this.root.showModal();
+        this.closeButton.focus({ preventScroll: true });
+      }
+    } else {
+      this.updateHotbar(inventory);
     }
-    this.updateHotbar(inventory);
+  }
+
+  selectedButton() {
+    return this.buttons.find(button => slotFrom(button) === this.selection);
+  }
+
+  setTabStop(button) {
+    for (const sibling of button.parentElement.children) sibling.tabIndex = sibling === button ? 0 : -1;
+  }
+
+  onKeyDown(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!event.repeat) this.actions.escape();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const stops = [...this.root.querySelectorAll('button')].filter(button => !button.disabled && button.tabIndex >= 0);
+      const boundary = event.shiftKey ? stops[0] : stops.at(-1);
+      if (event.target === boundary) {
+        event.preventDefault();
+        (event.shiftKey ? stops.at(-1) : stops[0]).focus();
+      }
+      return;
+    }
+    const button = event.target.closest('[data-slot]');
+    if (!button || !arrows.has(event.key)) return;
+    event.preventDefault();
+    const group = button.parentElement;
+    const buttons = [...group.children];
+    const columns = Number(getComputedStyle(group).getPropertyValue('--slot-columns')) || 1;
+    const index = buttons.indexOf(button);
+    const column = index % columns;
+    switch (event.key) {
+      case 'ArrowLeft': if (column > 0) buttons[index - 1].focus(); break;
+      case 'ArrowRight': if (column < columns - 1) buttons[index + 1]?.focus(); break;
+      case 'ArrowUp': buttons[index - columns]?.focus(); break;
+      case 'ArrowDown':
+        if (index - column + columns < buttons.length) buttons[Math.min(index + columns, buttons.length - 1)].focus();
+        break;
+    }
   }
 
   select(slot) {
     this.selection = slot;
     this.moveMode = null;
+    this.setTabStop(this.selectedButton());
     this.setStatus('');
   }
 
@@ -129,15 +202,12 @@ export class InventoryView {
 
   doAction(action) {
     const stack = this.inventory.get(this.selection);
-    if (!stack) return;
+    if (!availableActions(stack)[action]) return;
     if (action === 'split' || action === 'move') {
-      if (action === 'split' && stack.quantity < 2) {
-        this.render();
-        return;
-      }
       this.moveMode = action;
       this.setStatus(action === 'split' ? `Select a destination for ${Math.ceil(stack.quantity / 2)} items.`
         : 'Select a destination slot.');
+      this.selectedButton().focus();
     } else {
       const result = this.actions[action](this.selection, action === 'drop' && this.moveMode === 'split');
       if (result) this.moveMode = null;
@@ -163,15 +233,18 @@ export class InventoryView {
     for (const [slot, stack] of Object.entries(this.inventory.gear)) {
       preview.dataset[slot] = String(Boolean(stack));
     }
-    const stack = this.inventory.get(this.selection);
-    const item = items[stack?.id];
-    this.actionButtons.use.disabled = !item?.heal;
-    this.actionButtons.equip.disabled = !item?.slot;
+    const enabled = availableActions(this.inventory.get(this.selection));
+    const focused = document.activeElement;
+    for (const [action, button] of Object.entries(this.actionButtons)) button.disabled = !enabled[action];
+    if (focused?.disabled && Object.values(this.actionButtons).includes(focused)) this.selectedButton().focus();
     this.actionButtons.equip.textContent = typeof this.selection === 'string' ? 'Unequip' : 'Equip';
-    this.actionButtons.drop.disabled = !stack;
-    this.actionButtons.move.disabled = !stack;
-    this.actionButtons.split.disabled = !stack || stack.quantity < 2;
-    this.describe(this.selection);
+    this.availability.textContent = enabled.move ? [
+      !enabled.use && 'Use requires a consumable.',
+      !enabled.equip && 'Equip requires gear.',
+      !enabled.split && 'Split requires at least two items.',
+    ].filter(Boolean).join(' ') : 'Select an item to enable actions.';
+    this.describeSelection();
+    this.renderPreview();
   }
 
   paint(button, readOnly = false) {
@@ -191,18 +264,18 @@ export class InventoryView {
       button.setAttribute('aria-pressed', String(selected));
     }
     const label = labels[slot] ?? (slot < hotbarSize ? `Hotbar ${slot + 1}` : `Pack ${slot - hotbarSize + 1}`);
-    button.setAttribute('aria-label', `${label}: ${item ? `${item.name} ×${stack.quantity}` : 'Empty'}`);
+    button.setAttribute('aria-label', `${label}: ${item ? `${item.name}${stack.quantity > 1 ? `, quantity ${stack.quantity}` : ''}` : 'Empty'}`);
     const icon = button.children[1];
     icon.hidden = !item;
     if (item) icon.src = iconFor(item.icon);
     button.children[2].textContent = stack?.quantity > 1 ? stack.quantity : '';
   }
 
-  describe(slot) {
-    const stack = this.inventory.get(slot);
+  describeSelection() {
+    const stack = this.inventory.get(this.selection);
     const item = items[stack?.id];
-    const [title, rarity, description, stats] = this.details.children;
-    title.textContent = item?.name ?? labels[slot] ?? 'Empty slot';
+    const [, title, rarity, description, stats] = this.details.children;
+    title.textContent = item?.name ?? 'Empty slot';
     rarity.textContent = item?.rarity ?? '';
     rarity.style.color = item ? rarityColors[item.rarity] : '';
     description.textContent = item?.description ?? '';
@@ -210,5 +283,11 @@ export class InventoryView {
       item.damage && `${item.damage} damage · ${item.range.toFixed(1)} m reach · ${item.cooldown.toFixed(2)} s recovery`,
       item.armor && `+${item.armor} armor`, item.heal && `+${item.heal} health`, item.bonus && `+${item.bonus} attack`,
     ].filter(Boolean).join(' · ') : '';
+  }
+
+  renderPreview() {
+    const stack = this.hovered === this.selection ? null : this.inventory.get(this.hovered);
+    const item = items[stack?.id];
+    this.preview.textContent = item ? `Preview · ${item.name} · ${item.description}` : '';
   }
 }
