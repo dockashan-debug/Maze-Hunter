@@ -21,6 +21,7 @@ export class Enemies {
     for (const enemy of this.active) {
       if (!enemy.health) continue;
       enemy.moving = false;
+      enemy.threatening = false;
       enemy.hitTime = Math.max(0, enemy.hitTime - dt);
       enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
       enemy.navigation.retry = Math.max(0, enemy.navigation.retry - dt);
@@ -37,6 +38,7 @@ export class Enemies {
       if (enemy.hitTime > 0.08) continue;
 
       if (enemy.alert && distance < 0.7) {
+        enemy.threatening = true;
         enemy.yaw = Math.atan2(player.x - enemy.x, player.z - enemy.z);
         if (canDamagePlayer && !enemy.attackCooldown) {
           enemy.attackCooldown = config.hurtRecovery;

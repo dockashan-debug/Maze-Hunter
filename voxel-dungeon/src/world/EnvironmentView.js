@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { hazardTip } from '../gameplay/Hazards.js';
+import { fallingImpactProgress, hazardTip } from '../gameplay/Hazards.js';
 import { seededRandom, stoneTexture } from './Materials.js';
+import { ambientLimit, burstLimit } from './VisualEffects.js';
 
 function lavaTexture() {
   const canvas = document.createElement('canvas');
@@ -49,6 +50,8 @@ export class EnvironmentView {
     this.warning = new THREE.MeshBasicMaterial({ color: '#f9a443' });
     this.danger = new THREE.MeshBasicMaterial({ color: '#e65839' });
     this.ember = new THREE.MeshBasicMaterial({ color: '#ff924c' });
+    this.particleMaterial = new THREE.MeshBasicMaterial();
+    this.particleColor = new THREE.Color();
     this.floorTint = new Map(Object.entries({
       carved: new THREE.MeshLambertMaterial({ map: this.carvedPattern, color: '#bac2bc' }),
       bridge: new THREE.MeshLambertMaterial({ map: renderer.floor.map, color: '#c2b39e' }),
@@ -62,7 +65,7 @@ export class EnvironmentView {
     this.lava.map.dispose();
     this.carvedPattern.dispose();
     for (const material of [this.lava, this.relief, this.plateMaterial, this.spikeMaterial,
-      this.warning, this.danger, this.ember, ...this.floorTint.values()]) material.dispose();
+      this.warning, this.danger, this.ember, this.particleMaterial, ...this.floorTint.values()]) material.dispose();
   }
 
   build(scene, world, devices) {
@@ -112,18 +115,24 @@ export class EnvironmentView {
     const sources = world.torches.map(point => ({ ...point, y: 1.74, lava: false }));
     (world.lava ?? []).filter((_, index) => index % 5 === 0)
       .forEach(point => sources.push({ ...point, y: -0.1, lava: true }));
-    const particles = new THREE.InstancedMesh(renderer.geometry, this.ember, 32);
+    const particles = new THREE.InstancedMesh(renderer.geometry, this.particleMaterial, ambientLimit + burstLimit);
     particles.frustumCulled = false;
     particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    particles.setColorAt(ambientLimit + burstLimit - 1, this.particleColor);
+    particles.instanceColor.setUsage(THREE.DynamicDrawUsage);
     particles.count = 0;
     scene.add(particles);
-    return { deviceModels, sources, particles, lavaLight };
+    const { x, z, rotation } = world.exit;
+    const portal = { x, z, sin: Math.sin(rotation), cos: Math.cos(rotation) };
+    return { deviceModels, sources, particles, lavaLight, portal, ambientCount: 0, eventCount: 0 };
   }
 
-  draw({ world, environment }, player, time, hazardTime) {
-    const { deviceModels, sources, particles, lavaLight } = environment;
-    this.lava.map.offset.set(hazardTime * 0.085 % 1, hazardTime * 0.042 % 1);
-    this.lava.emissiveIntensity = 1.05 + Math.sin(hazardTime * 3.2) * 0.22;
+  draw({ world, environment }, player, time, hazardTime, portalReady, effects, reducedMotion) {
+    const { deviceModels, sources, particles, lavaLight, portal } = environment;
+    const flow = reducedMotion ? 0 : hazardTime;
+    this.lava.map.offset.set(flow * 0.085 % 1, flow * 0.042 % 1);
+    this.lava.emissiveIntensity = 1.05 + Math.sin(flow * 3.2) * 0.16;
+    this.ember.color.set('#ff924c').multiplyScalar(1 + Math.sin(flow * 9.7) * 0.1);
     let nearestLava;
     let lavaDist = 7;
     for (const point of world.lava ?? []) {
@@ -133,24 +142,24 @@ export class EnvironmentView {
         lavaDist = distance;
       }
     }
-    lavaLight.intensity = nearestLava ? 3.6 + Math.sin(hazardTime * 4.2) * 0.7 : 0;
+    lavaLight.intensity = nearestLava ? 3.6 + Math.sin(flow * 4.2) * 0.56 : 0;
     if (nearestLava) lavaLight.position.set(nearestLava.x, 0.5, nearestLava.z);
 
     const transform = this.particleTransform;
     let count = 0;
-    const emit = (x, y, z, size) => {
-      if (count >= 32) return;
+    const emit = (x, y, z, size, color) => {
       transform.position.set(x, y, z);
       transform.scale.setScalar(size);
       transform.updateMatrix();
-      particles.setMatrixAt(count++, transform.matrix);
+      particles.setMatrixAt(count, transform.matrix);
+      particles.setColorAt(count++, this.particleColor.set(color));
     };
 
     for (const { device, base, effect, signal } of deviceModels) {
       const { kind, stage, progress, dangerous, effectScale, effectY } = device;
       signal.visible = stage === 'warning' || dangerous;
       signal.material = dangerous ? this.danger : this.warning;
-      signal.scale.x = signal.scale.z = stage === 'warning' ? 0.72 + Math.sin(progress * 19) * 0.05 : 0.77;
+      signal.scale.x = signal.scale.z = stage === 'warning' && !reducedMotion ? 0.72 + Math.sin(progress * 12) * 0.04 : 0.77;
       base.visible = stage !== 'disabled';
       if (kind === 'plate') {
         effect.visible = true;
@@ -158,12 +167,8 @@ export class EnvironmentView {
       } else if (kind === 'falling') {
         effect.visible = stage === 'warning' || stage === 'active';
         effect.position.y = effectY;
-        if (effect.visible && Math.hypot(device.x - player.x, device.z - player.z) < 8) {
-          for (let i = 0; i < 5; i++) {
-            const t = (hazardTime * 1.7 + i * 0.21) % 1;
-            emit(device.x + Math.sin(i * 2.7) * 0.27, effect.position.y - t * 0.7,
-              device.z + Math.cos(i * 2.7) * 0.27, 0.027 * (1.1 - t));
-          }
+        if (!reducedMotion && effect.visible && Math.hypot(device.x - player.x, device.z - player.z) < 8) {
+          this.stoneDust(device, effect.position.y, hazardTime, emit, ambientLimit - count);
         }
       } else {
         effect.visible = effectScale > 0;
@@ -171,14 +176,51 @@ export class EnvironmentView {
       }
     }
 
-    for (const [index, point] of sources.entries()) {
-      if (count >= 32) break;
-      if (Math.hypot(point.x - player.x, point.z - player.z) > 9) continue;
-      const t = ((point.lava ? hazardTime * 0.52 : time * 0.85) + index * 0.71) % 1;
-      emit(point.x + Math.sin(t * 4 + index) * 0.2, point.y + t * 0.65,
-        point.z + Math.cos(t * 5 + index) * 0.15, 0.032 * (1 - t));
+    if (!reducedMotion) {
+      if (portalReady && Math.hypot(portal.x - player.x, portal.z - player.z) < 9) {
+        for (let i = 0; i < 8 && count < ambientLimit; i++) {
+          const age = (time * 0.68 + i * 0.17) % 1;
+          const side = Math.sin(time * 2.1 + i * 2.4) * 0.37;
+          emit(portal.x + side * portal.cos + 0.13 * portal.sin, 0.2 + age * 1.65,
+            portal.z - side * portal.sin + 0.13 * portal.cos, 0.02 + Math.sin(age * Math.PI) * 0.023, '#8ee0d1');
+        }
+      }
+      for (let index = 0; index < sources.length && count < ambientLimit; index++) {
+        const point = sources[index];
+        if ((point.x - player.x) ** 2 + (point.z - player.z) ** 2 > 81) continue;
+        const t = ((point.lava ? hazardTime * 0.52 : time * 0.85) + index * 0.71) % 1;
+        emit(point.x + Math.sin(t * 4 + index) * 0.2, point.y + t * (point.lava ? 0.46 : 0.65),
+          point.z + Math.cos(t * 5 + index) * 0.15, 0.032 * (1 - t), point.lava ? '#ef7742' : '#ffb465');
+      }
     }
+    environment.ambientCount = count;
+    if (!reducedMotion) effects?.drawParticles(emit);
+    environment.eventCount = count - environment.ambientCount;
+    const wasVisible = particles.count > 0;
     particles.count = count;
-    particles.instanceMatrix.needsUpdate = true;
+    particles.visible = count > 0;
+    if (count > 0 || wasVisible) {
+      particles.instanceMatrix.needsUpdate = true;
+      particles.instanceColor.needsUpdate = true;
+    }
+  }
+
+  stoneDust(device, y, time, emit, remaining) {
+    const { x, z, progress, dangerous } = device;
+    if (dangerous) {
+      const t = (progress - fallingImpactProgress) / (1 - fallingImpactProgress);
+      for (let i = 0; i < Math.min(10, remaining); i++) {
+        const angle = i * 2.4;
+        const radius = 0.22 + t * 0.57;
+        emit(x + Math.sin(angle) * radius, 0.06 + Math.sin(t * Math.PI) * (0.16 + i * 0.012),
+          z + Math.cos(angle) * radius, 0.064 * (1 - t), '#b7997f');
+      }
+      return;
+    }
+    for (let i = 0; i < Math.min(5, remaining); i++) {
+      const t = (time * 1.7 + i * 0.21) % 1;
+      emit(x + Math.sin(i * 2.7) * 0.27, y - t * 0.7,
+        z + Math.cos(i * 2.7) * 0.27, 0.033 * (1.1 - t), '#bfa58a');
+    }
   }
 }

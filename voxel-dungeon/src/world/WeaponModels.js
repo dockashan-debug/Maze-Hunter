@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { items } from '../gameplay/Items.js';
+import { animateWeapon } from './Animation.js';
 
 const palette = {
   grip: '#4a2b20', leather: '#63392c', skin: '#bd805e', guard: '#a87844',
@@ -56,34 +57,16 @@ export class ViewWeapon {
     for (const material of Object.values(this.materials)) material.dispose();
   }
 
-  draw(renderer, player, combat, aspect) {
+  draw(renderer, player, combat, aspect, time, reducedMotion) {
     if (this.camera.aspect !== aspect) {
       this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
     }
-    const { weapon, swingTime, equipTime } = combat;
-    const { cooldown, swing } = items[weapon];
-    const t = swingTime ? 1 - swingTime / cooldown : 0;
-    const arc = swingTime ? Math.sin(t * Math.PI) : 0;
-    const tuck = equipTime / 0.16;
-    const x = Math.min(0.46, aspect * 0.28);
-    const bob = (player.bob || 0) * 2;
-    this.mount.position.set(x, -0.34 + bob - tuck * 0.25, -0.78);
-    this.mount.rotation.set(-0.25, 0.05, -0.22);
-    if (swing === 'punch') {
-      this.mount.position.x -= arc * 0.22;
-      this.mount.position.z -= arc * 0.52;
-      this.mount.rotation.x -= arc * 1.04;
-    } else if (swing === 'stab') {
-      this.mount.position.z -= arc * 0.7;
-      this.mount.rotation.x -= arc * 1.35;
-    } else {
-      const heavy = swing === 'cleave';
-      this.mount.rotation.z += arc * (heavy ? 2.1 : 1.48);
-      this.mount.rotation.x -= arc * (heavy ? 0.88 : 0.52);
-      this.mount.position.x -= arc * (heavy ? 0.47 : 0.32);
+    animateWeapon(this.mount, player, combat, aspect, time, reducedMotion);
+    if (this.weapon !== combat.weapon) {
+      this.weapon = combat.weapon;
+      for (const [id, model] of this.weapons) model.visible = id === this.weapon;
     }
-    for (const [id, model] of this.weapons) model.visible = id === weapon;
     const { autoClear } = renderer;
     renderer.autoClear = false;
     try {

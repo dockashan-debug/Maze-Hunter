@@ -15,6 +15,7 @@ const effects = {
   door: [[105, 0.28, 'triangle', 0.14], [52, 0.4, 'noise', 0.15]],
   coin: [[740, 0.11, 'sine', 0.2], [1110, 0.2, 'sine', 0.17, 0.06]],
   chest: [[130, 0.27, 'triangle', 0.15], [520, 0.22, 'sine', 0.14, 0.12], [780, 0.35, 'sine', 0.14, 0.2]],
+  portal: [[262, 0.28, 'triangle', 0.08], [392, 0.35, 'sine', 0.08, 0.07], [523, 0.4, 'sine', 0.06, 0.13]],
   hurt: [[98, 0.26, 'sawtooth', 0.12], [180, 0.21, 'noise', 0.2]],
 };
 const hazardCues = new Set(['plate', 'warning', 'fall']);

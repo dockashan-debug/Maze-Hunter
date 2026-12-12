@@ -47,9 +47,10 @@ export function validDrop(object) {
 }
 
 export class GroundLoot {
-  constructor(objects, world, saved = []) {
+  constructor(objects, world, saved = [], onCollect) {
     this.objects = objects;
     this.world = world;
+    this.onCollect = onCollect;
     const restored = new Set();
     this.nextId = 1000;
     for (const drop of Array.isArray(saved) ? saved : []) {
@@ -63,31 +64,31 @@ export class GroundLoot {
     }
   }
 
-  spawn({ x, z }, stack, { blocked = false, delay = 0 } = {}) {
+  spawn({ x, z }, stack, { blocked = false, delay = 0, visualTime } = {}) {
     const spawnedAt = performance.now() / 1000;
     this.objects.push({ id: this.nextId++, type: 'loot', x, z, itemId: stack.id,
-      quantity: stack.quantity, used: false, blocked, spawnedAt, availableAt: spawnedAt + delay });
+      quantity: stack.quantity, used: false, blocked, spawnedAt, visualSpawnedAt: visualTime, availableAt: spawnedAt + delay });
   }
 
-  open(seed, chest, player) {
+  open(seed, chest, player, visualTime) {
     const loot = chestLoot(seed, chest);
     const angle = Math.atan2(player.x - chest.x, player.z - chest.z);
     loot.forEach((stack, index) => {
       const offset = (index - (loot.length - 1) / 2) * 0.54;
       const point = dropPoint(this.world, chest, angle + offset, 0.7);
-      this.spawn(point, stack, { delay: 0.36 });
+      this.spawn(point, stack, { delay: 0.36, visualTime });
     });
     return loot.map(stack => stack.id === 'coin' ? `${stack.quantity} coins` :
       `${items[stack.id].name}${stack.quantity > 1 ? ` ×${stack.quantity}` : ''}`).join(', ');
   }
 
-  update(player, inventory, time, notify, audio) {
+  update(player, inventory, time, notify, audio, visualTime = time) {
     let changed = false;
     for (let index = this.objects.length - 1; index >= 0; index--) {
       const object = this.objects[index];
       if (!isPickup(object) && object.type !== 'key') continue;
       if (object.used) {
-        if (object.type === 'loot' && time - object.pickedAt > 0.28) this.objects.splice(index, 1);
+        if (object.type === 'loot' && visualTime - (object.visualPickedAt ?? object.pickedAt) > 0.28) this.objects.splice(index, 1);
         continue;
       }
       const distance = Math.hypot(player.x - object.x, player.z - object.z);
@@ -101,6 +102,8 @@ export class GroundLoot {
         inventory.keys = 1;
         object.used = true;
         object.pickedAt = time;
+        object.visualPickedAt = visualTime;
+        this.onCollect?.(object);
         audio.effect('coin');
         notify('Iron key found');
         changed = true;
@@ -118,6 +121,8 @@ export class GroundLoot {
       object.quantity = quantity - count;
       object.used = object.quantity === 0;
       object.pickedAt = time;
+      object.visualPickedAt = visualTime;
+      this.onCollect?.(object);
       audio.effect(id === 'coin' ? 'coin' : 'pickup');
       notify(id === 'coin' ? `+${count} ${count === 1 ? 'coin' : 'coins'}` :
         `${items[id].name}${count > 1 ? ` ×${count}` : ''} collected`);

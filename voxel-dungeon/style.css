@@ -65,7 +65,17 @@ progress { display: block; width: 100%; height: 7px; margin-top: 6px; accent-col
 .prompt, .message { position: absolute; left: 50%; transform: translateX(-50%); max-width: 85%; text-align: center; width: max-content; }
 .prompt { top: calc(50% + 24px); }
 .message { bottom: 6%; color: #ffe0a8; margin: 0; }
-#app.hurt #hud { box-shadow: inset 0 0 15vmin #b02224aa; }
+#hud::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; opacity: var(--feedback-opacity, 0);
+  background: radial-gradient(ellipse at center, transparent 53%, var(--feedback-tint, transparent));
+}
+#hud[data-tint="hurt"] { --feedback-tint: #b6333c9c; }
+#hud[data-tint="portal"] { --feedback-tint: #439b929e; }
+#hud[data-hurt] .vitals, #hud[data-low-health] .vitals { border-color: #e78074; }
+#hud[data-low-health] #health-value { color: #ffb3a3; }
+#hud[data-reward="pickup"] .resources, #hud[data-reward="chest"] .resources,
+#hud[data-reward="gate"] .resources { border-color: #e9b879; }
+#hud[data-reward="portal"] .depth { border-color: #8cd8ca; color: #b0f0df; }
 @media (max-width: 560px) {
   .overlay { background: linear-gradient(90deg, #100c10f4, #100c1080); }
   .hud-top { gap: 6px; }
@@ -163,7 +173,8 @@ progress { display: block; width: 100%; height: 7px; margin-top: 6px; accent-col
 #item-availability:empty, #inventory-status:empty { margin: 0; }
 #item-preview { min-height: 1.4em; }
 .damage-number { position: absolute; color: #f9c388; font: bold 1.25rem Georgia, serif; text-shadow: 0 2px 4px #1f0c09; transform: translate(-50%, -50%); }
-.crosshair.hit { border-color: #ffad7a; box-shadow: 0 0 10px #d36534; }
+.crosshair[data-attack="swing"] { border-color: #d3b782; }
+.crosshair[data-attack="hit"] { background: #ffbe8a; border-color: #fff0c8; box-shadow: 0 0 0 1px #503022, 0 0 5px #d36534; }
 @media (max-width: 620px) {
   .inventory-overlay { padding: 8px; }
   .inventory-header { gap: 8px; flex-wrap: wrap; }
@@ -183,6 +194,7 @@ progress { display: block; width: 100%; height: 7px; margin-top: 6px; accent-col
 }
 @media (prefers-reduced-motion: reduce) {
   .item-slot { transition: none; }
+  #hud::before { display: none; }
 }
 
 #dungeon-map {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { items, rarityColors } from '../gameplay/Items.js';
+import { animateEnemy, defeatDuration } from './Animation.js';
 import { buildWeapon, weaponMaterials } from './WeaponModels.js';
 
 const colors = {
@@ -24,7 +25,9 @@ export class Models {
       this.materials[rarity] = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.12 });
     }
     this.weaponMaterials = weaponMaterials(true);
-    this.hitMaterial = new THREE.MeshBasicMaterial({ color: '#ffc494' });
+    this.hitMaterial = new THREE.MeshLambertMaterial({
+      color: '#c48a71', emissive: '#a35433', emissiveIntensity: 0.3,
+    });
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 32;
     const ctx = canvas.getContext('2d');
@@ -117,22 +120,37 @@ export class Models {
     const enemyModels = enemies.map(enemy => {
       const group = this.group(scene, world, enemy);
       this.block(group, 'slate', 0, 0.67, 0, 0.44, 0.55, 0.31);
-      this.block(group, 'armor', 0, 1.11, 0, 0.39, 0.36, 0.34);
+      const head = new THREE.Group();
+      head.position.y = 1.01;
+      group.add(head);
+      this.block(head, 'armor', 0, 0.10, 0, 0.39, 0.36, 0.34);
+      const arms = [];
+      const legs = [];
       for (const side of [-1, 1]) {
-        this.block(group, 'armor', side * 0.33, 0.67, 0, 0.19, 0.48, 0.25);
-        this.block(group, 'slate', side * 0.135, 0.235, 0, 0.19, 0.43, 0.21);
-        this.block(group, 'ember', side * 0.095, 1.14, 0.18, 0.07, 0.058, 0.04);
+        const shoulder = new THREE.Group();
+        shoulder.position.set(side * 0.33, 0.86, 0);
+        const hip = new THREE.Group();
+        hip.position.set(side * 0.135, 0.44, 0);
+        arms.push(shoulder);
+        legs.push(hip);
+        group.add(shoulder, hip);
+        this.block(shoulder, 'armor', 0, -0.19, 0, 0.19, 0.48, 0.25);
+        this.block(hip, 'slate', 0, -0.205, 0, 0.19, 0.43, 0.21);
+        this.block(head, 'ember', side * 0.095, 0.13, 0.18, 0.07, 0.058, 0.04);
       }
       if (enemy.guardian) {
-        group.scale.setScalar(1.2);
         this.block(group, 'gold', 0, 0.87, 0.174, 0.18, 0.14, 0.04);
-        this.block(group, 'armor', -0.19, 1.31, 0, 0.09, 0.2, 0.13);
-        this.block(group, 'armor', 0.19, 1.31, 0, 0.09, 0.2, 0.13);
+        this.block(head, 'armor', -0.19, 0.30, 0, 0.09, 0.2, 0.13);
+        this.block(head, 'armor', 0.19, 0.30, 0, 0.09, 0.2, 0.13);
       }
-      for (const part of group.children) part.userData.normal = part.material;
+      const shell = [];
+      group.traverse(part => {
+        if (part.isMesh && part.material !== this.materials.ember) shell.push([part, part.material]);
+      });
+      Object.assign(group.userData, { head, arms, legs, shell, hit: false });
       return group;
     });
-    return { itemModels, enemyModels, contacts, shadows, dynamic: new Set() };
+    return { itemModels, enemyModels, shadowItems: contacts.concat(enemies), shadows, dynamic: new Set(), remaining: new Set() };
   }
 
   group(scene, world, { x, z }) {
@@ -166,10 +184,10 @@ export class Models {
     }
   }
 
-  draw(view, time) {
+  draw(view, time, reducedMotion) {
     const { scene, world, objects, enemies, models } = view;
-    const { itemModels, enemyModels, contacts, shadows, dynamic } = models;
-    const remaining = new Set();
+    const { itemModels, enemyModels, shadowItems, shadows, dynamic, remaining } = models;
+    remaining.clear();
     for (const item of objects) {
       let model = itemModels.get(item.id);
       if (item.type === 'loot') {
@@ -182,17 +200,20 @@ export class Models {
         }
       }
       if (!model) continue;
-      const collecting = item.used && time - (item.pickedAt ?? -1) < 0.26;
+      const age = time - (item.visualPickedAt ?? item.pickedAt ?? -Infinity);
+      const collecting = !reducedMotion && item.used && age >= 0 && age < 0.26;
       model.visible = !item.used || item.type === 'chest' || collecting;
       if (item.type === 'chest' && item.used) {
-        const t = item.openedAt === undefined ? 1 : Math.min(1, Math.max(0, (time - item.openedAt) / 0.38));
+        const t = reducedMotion || item.openedAt === undefined ? 1 : Math.min(1, Math.max(0, (time - item.openedAt) / 0.38));
         model.userData.lid.rotation.x = -1.35 * (1 - (1 - t) ** 3);
       }
       if (item.type === 'key' || item.type === 'coin' || item.type === 'health' || item.type === 'loot') {
-        const progress = collecting ? Math.max(0, (time - item.pickedAt) / 0.26) : 0;
-        const rising = Math.max(0, 1 - (time - (item.spawnedAt ?? -1)) / 0.38);
-        model.rotation.y = time * 1.8;
-        model.position.y = world.elevationAt(item.x, item.z) + Math.sin(time * 3 + item.id) * 0.053 + progress * 0.43 + Math.sin(rising * Math.PI) * 0.36;
+        const progress = collecting ? age / 0.26 : 0;
+        const spawnAge = time - (item.visualSpawnedAt ?? item.spawnedAt ?? -Infinity);
+        const rising = reducedMotion ? 0 : Math.max(0, Math.min(1, 1 - spawnAge / 0.38));
+        const bob = reducedMotion ? 0 : Math.sin(time * 3 + item.id) * 0.053;
+        model.rotation.y = reducedMotion ? 0 : time * 1.8;
+        model.position.y = world.elevationAt(item.x, item.z) + bob + progress * 0.43 + Math.sin(rising * Math.PI) * 0.36;
         model.scale.setScalar(1 - progress * 0.92);
       }
     }
@@ -204,8 +225,9 @@ export class Models {
     }
 
     const transform = this.shadowTransform;
-    contacts.concat(enemies).forEach((item, index) => {
-      const size = item.health === 0 || item.used && item.type !== 'chest' ? 0 : item.type === 'chest' ? 1.0 : 0.68;
+    shadowItems.forEach((item, index) => {
+      const defeated = item.health === 0 && (reducedMotion || time - (item.defeatedAt ?? -Infinity) >= defeatDuration);
+      const size = defeated || item.used && item.type !== 'chest' ? 0 : item.type === 'chest' ? 1.0 : 0.68;
       transform.position.set(item.x, world.elevationAt(item.x, item.z) + 0.012, item.z);
       transform.scale.set(size, 1, size);
       transform.updateMatrix();
@@ -215,11 +237,11 @@ export class Models {
 
     enemies.forEach((enemy, index) => {
       const model = enemyModels[index];
-      model.visible = enemy.health > 0;
-      const bob = enemy.moving ? Math.abs(Math.sin(time * 10 + index)) * 0.045 : 0;
-      model.position.set(enemy.x, world.elevationAt(enemy.x, enemy.z) + bob, enemy.z);
-      model.rotation.y = enemy.yaw;
-      for (const part of model.children) part.material = enemy.hitTime > 0.13 ? this.hitMaterial : part.userData.normal;
+      animateEnemy(model, enemy, world.elevationAt(enemy.x, enemy.z), time, reducedMotion);
+      const hit = model.visible && enemy.health > 0 && enemy.hitTime > 0.13;
+      if (hit === model.userData.hit) return;
+      model.userData.hit = hit;
+      for (const [part, normal] of model.userData.shell) part.material = hit ? this.hitMaterial : normal;
     });
   }
 }

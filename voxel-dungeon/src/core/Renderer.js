@@ -11,6 +11,11 @@ import { nearbyTorches } from '../world/TorchLighting.js';
 
 const neutralTint = [1, 1, 1];
 const wallCourseLight = [0.86, 1.05, 0.91];
+const flameShapes = [
+  [0, 1.732, 0.158, 0.142, 0.158],
+  [-0.017, 1.83, 0.108, 0.173, 0.11],
+  [0.006, 1.935, 0.058, 0.11, 0.055],
+];
 
 export class Renderer {
   constructor(canvas, callbacks) {
@@ -32,6 +37,8 @@ export class Renderer {
     this.events = new AbortController();
     const options = { signal: this.events.signal };
     const canvas = this.canvas;
+    this.motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.motionPreference.addEventListener('change', () => onResize?.(), options);
     // Three.js registered its own handlers first and rebuilds its GPU caches on restoration.
     canvas.addEventListener('webglcontextlost', event => {
       event.preventDefault();
@@ -49,6 +56,7 @@ export class Renderer {
     this.camera.rotation.order = 'YXZ';
     this.geometry = new THREE.BoxGeometry();
     this.projected = new THREE.Vector3();
+    this.flameTransform = new THREE.Object3D();
     this.stone = new THREE.MeshLambertMaterial({ map: stoneTexture('stone') });
     this.moss = new THREE.MeshLambertMaterial({ map: stoneTexture('moss') });
     this.floor = new THREE.MeshLambertMaterial({ map: stoneTexture('slab') });
@@ -71,6 +79,10 @@ export class Renderer {
 
   get available() {
     return !this.disposed && !this.contextLost && !this.renderer.getContext().isContextLost();
+  }
+
+  get reducedMotion() {
+    return this.motionPreference.matches;
   }
 
   resize() {
@@ -210,9 +222,13 @@ export class Renderer {
       [x, 1.63, z, 0.26, 0.10, 0.26, 1.14],
       [x, 1.57, z, 0.175, 0.08, 0.175, 0.92],
     ]), this.iron);
-    this.batch(scene, torches, torches.map(({ x, z }) => [x, 1.732, z, 0.158, 0.142, 0.158, 1]), this.flameEdge);
-    this.batch(scene, torches, torches.map(({ x, z }) => [x - 0.017, 1.83, z, 0.108, 0.173, 0.11, 1]), this.flameMaterial);
-    this.batch(scene, torches, torches.map(({ x, z }) => [x + 0.006, 1.935, z, 0.058, 0.11, 0.055, 1]), this.flameCore);
+    const flameMeshes = flameShapes.map(([offset, y, w, h, d], layer) => {
+      const material = [this.flameEdge, this.flameMaterial, this.flameCore][layer];
+      const mesh = this.batch(scene, torches, torches.map(({ x, z }) => [x + offset, y, z, w, h, d, 1]), material);
+      mesh?.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      return mesh;
+    });
+    const flameIndices = new Map(torches.map((torch, index) => [torch, index]));
     const torchLights = Array.from({length: 2}, () => {
       const light = new THREE.PointLight('#ffb46f', 4.05, 6.5, 1.62);
       scene.add(light);
@@ -220,7 +236,8 @@ export class Renderer {
     });
     const models = this.models.build(scene, world, objects, enemies);
     const environment = this.environment.build(scene, world, devices);
-    return { scene, world, objects, enemies, torchLights, models, environment };
+    return { scene, world, objects, enemies, torchLights, models, environment,
+      flameMeshes, flameIndices, animatedFlames: [] };
   }
 
   block(parent, material, x, y, z, width, height, depth) {
@@ -249,6 +266,36 @@ export class Renderer {
       mesh.setColorAt(index, color.setRGB(light * tint[0] * (1 + warmth), light * tint[1] * (1 + warmth * 0.3), light * tint[2] * (1 - warmth * 0.32)));
     });
     scene.add(mesh);
+    return mesh;
+  }
+
+  animateFlames(view, lights, time) {
+    if (view.flameTime === time && view.animatedFlames === lights) return;
+    for (const old of view.animatedFlames) {
+      if (old && !lights.includes(old)) this.poseFlame(view, old, 0);
+    }
+    for (const torch of lights) {
+      if (torch) this.poseFlame(view, torch, time);
+    }
+    view.animatedFlames = lights;
+    view.flameTime = time;
+  }
+
+  poseFlame({ flameMeshes, flameIndices }, torch, time) {
+    const index = flameIndices.get(torch);
+    const sway = time ? Math.sin(time * 12 + torch.x * 1.5) : 0;
+    const rise = time ? Math.sin(time * 17 + torch.z * 1.3) : 0;
+    const transform = this.flameTransform;
+    for (let layer = 0; layer < flameMeshes.length; layer++) {
+      const mesh = flameMeshes[layer];
+      const [offset, y, w, h, d] = flameShapes[layer];
+      const tip = layer / 2;
+      transform.position.set(torch.x + offset + sway * 0.024 * tip, y + rise * 0.035 * tip, torch.z);
+      transform.scale.set(w * (1 - rise * 0.08), h * (1 + rise * 0.14), d);
+      transform.updateMatrix();
+      mesh.setMatrixAt(index, transform.matrix);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   project(x, y, z) {
@@ -257,30 +304,36 @@ export class Renderer {
       ? result : null;
   }
 
-  draw(player, time, combat = null, hazardTime = 0) {
+  draw(player, time, combat = null, hazardTime = 0, effects) {
     if (!this.available) throw new RuntimeFailure('graphics-lost');
-    this.renderLevel(this.view, player, time, combat, hazardTime);
+    this.renderLevel(this.view, player, time, combat, hazardTime, effects);
   }
 
-  renderLevel(view, player, time, combat, hazardTime) {
-    const { scene, world, torchLights } = view;
-    this.camera.position.set(player.x, config.eyeHeight + player.height + (player.ground || 0) + (player.bob || 0), player.z);
+  renderLevel(view, player, time, combat, hazardTime, effects) {
+    const { scene, world, torchLights, enemies } = view;
+    const reduced = this.reducedMotion;
+    const animationTime = effects?.time ?? time;
+    const bob = reduced ? 0 : (player.bob || 0);
+    this.camera.position.set(player.x, config.eyeHeight + player.height + (player.ground || 0) + bob, player.z);
     this.camera.rotation.set(player.pitch, player.yaw, 0);
     const { lights } = nearbyTorches(world, player.x, player.z);
     torchLights.forEach((light, index) => {
       const nearest = lights[index];
-      light.intensity = nearest ? 4.05 + Math.sin(time * 13 + nearest.x) * 0.48 +
-        Math.sin(time * 23 + nearest.z) * 0.17 : 0;
+      const flicker = nearest && !reduced ? Math.sin(animationTime * 13 + nearest.x) * 0.48 +
+        Math.sin(animationTime * 23 + nearest.z) * 0.17 : 0;
+      light.intensity = nearest ? 4.05 + flicker : 0;
       if (nearest && light.userData.fixture !== nearest) {
         light.userData.fixture = nearest;
         light.position.set(nearest.x, 1.82, nearest.z);
         light.color.set(nearest.color ?? '#ff9844').lerp(this.torchFill, 0.34);
       }
     });
-    this.portalMaterial.opacity = 0.77 + Math.sin(time * 2.8) * 0.095;
-    this.models.draw(view, time);
-    this.environment.draw(view, player, time, hazardTime);
+    this.animateFlames(view, lights, reduced ? 0 : animationTime);
+    const portalReady = !world.isSolid(world.door.x, world.door.z) && !enemies.some(enemy => enemy.guardian && enemy.health);
+    this.portalMaterial.opacity = (portalReady ? 0.82 : 0.59) + (reduced ? 0 : Math.sin(animationTime * 2.8) * 0.055);
+    this.models.draw(view, animationTime, reduced);
+    this.environment.draw(view, player, animationTime, hazardTime, portalReady, effects, reduced);
     this.renderer.render(scene, this.camera);
-    if (combat) this.viewWeapon.draw(this.renderer, player, combat, this.camera.aspect);
+    if (combat) this.viewWeapon.draw(this.renderer, player, combat, this.camera.aspect, animationTime, reduced);
   }
 }

@@ -112,6 +112,10 @@ test('pause and inventory freeze a warning and resume without replaying its cue'
   game.tick(1000);
   game.tick(1050);
   const time = game.hazards.time;
+  const visualTime = game.effects.time;
+  game.effects.burst('strike', game.player.x, 1, game.player.z, false);
+  const particles = [];
+  game.effects.drawParticles((...values) => particles.push(values));
   const progress = spike.progress;
   assert.equal(spike.stage, 'warning');
   assert.equal(effect.mock.calls.filter(call => call.arguments[0] === 'warning').length, 1);
@@ -120,20 +124,27 @@ test('pause and inventory freeze a warning and resume without replaying its cue'
   game.tick(30000);
   assert.equal(game.state, 'paused');
   assert.equal(game.hazards.time, time);
+  assert.equal(game.effects.time, visualTime);
   assert.equal(draw.mock.calls.at(-1).arguments[3], time);
+  assert.equal(draw.mock.calls.at(-1).arguments[4], game.effects);
   assert.equal(game.audio.stopHazardCues.mock.callCount(), 1);
   await game.start('resume');
   game.tick(40000);
   assert.equal(spike.progress, progress);
   assert.equal(game.player.health, 100);
+  const afterResume = [];
+  game.effects.drawParticles((...values) => afterResume.push(values));
+  assert.deepEqual(afterResume, particles);
 
   game.openInventory();
   game.tick(50000);
   assert.equal(game.state, 'inventory');
   assert.equal(game.hazards.time, time);
+  assert.equal(game.effects.time, visualTime);
   assert.equal(draw.mock.calls.at(-1).arguments[3], time);
   await game.closeInventory();
   game.tick(60000);
+  assert.equal(game.effects.time, visualTime);
   assert.equal(spike.progress, progress);
   assert.equal(game.player.health, 100);
   assert.equal(effect.mock.calls.filter(call => call.arguments[0] === 'warning').length, 1);
@@ -149,16 +160,19 @@ test('graphics recovery honors an in-progress extension before resuming spike da
   assert.equal(spike.stage, 'active');
   assert.equal(spike.dangerous, false);
   const scale = spike.effectScale;
+  const visualTime = game.effects.time;
   const draw = t.mock.method(game.renderer, 'draw');
   game.renderer.available = false;
   game.tick(2000);
   assert.equal(game.state, 'paused');
   assert.equal(game.hazards.time, 0.67);
+  assert.equal(game.effects.time, visualTime);
   assert.equal(game.player.health, 100);
 
   game.renderer.available = true;
   game.graphicsRestored();
   assert.equal(draw.mock.calls.at(-1).arguments[3], 0.67);
+  assert.equal(draw.mock.calls.at(-1).arguments[4], game.effects);
   game.tick(3000);
   assert.equal(spike.effectScale, scale);
   assert.equal(game.player.health, 100);

@@ -13,6 +13,7 @@ import { HUD } from '../ui/HUD.js';
 import { InventoryView } from '../ui/InventoryView.js';
 import { Menu } from '../ui/Menu.js';
 import { nearbyTorches } from '../world/TorchLighting.js';
+import { VisualEffects } from '../world/VisualEffects.js';
 import { FrameLoop } from './FrameLoop.js';
 import { Input } from './Input.js';
 import { Renderer } from './Renderer.js';
@@ -42,7 +43,6 @@ export class Game {
 
   initialize(canvas) {
     const { signal } = this.events;
-    this.app = canvas.parentElement;
     this.descend = this.descend.bind(this);
     const options = new URLSearchParams(window.location.search);
     const requestedSeed = options.get('seed');
@@ -176,7 +176,7 @@ export class Game {
     player.ground = world.elevationAt(player.x, player.z);
     const combat = new Combat();
     combat.equip(inventory.weapon);
-    const loot = new GroundLoot(objects, world, drops);
+    const loot = new GroundLoot(objects, world, drops, object => this.presentPickup(object));
     const hazards = new Hazards(world, objects);
     const firstTorch = world.torches[0];
     const menuCamera = {
@@ -184,7 +184,7 @@ export class Game {
     };
     menuCamera.yaw = Math.atan2(menuCamera.x - firstTorch.x, menuCamera.z - firstTorch.z) + 0.34;
     return { seed, level, generation, inventory, world, objects, enemies, player, combat, loot, hazards,
-      menuCamera, saveTimer: 0, accumulator: 0, hurtTimer: position ? 1 : 0, notices: [] };
+      effects: new VisualEffects(), menuCamera, saveTimer: 0, accumulator: 0, hurtTimer: position ? 1 : 0, notices: [] };
   }
 
   requestNewRun(button) {
@@ -286,7 +286,9 @@ export class Game {
   drawRecoveredFrame() {
     try {
       this.renderer.resize();
-      this.renderer.draw(this.state === 'menu' ? this.menuCamera : this.player, this.lastTime ?? 0, null, this.hazards.time);
+      const menu = this.state === 'menu';
+      this.renderer.draw(menu ? this.menuCamera : this.player, this.lastTime ?? 0, null, this.hazards.time,
+        menu ? undefined : this.effects);
       if (!this.renderer.available) throw new RuntimeFailure('graphics-lost');
       this.redraw = false;
     } catch (error) {
@@ -332,7 +334,6 @@ export class Game {
       this.player.settleLook();
       this.audio.torch(Infinity, 0);
       this.audio.stopHazardCues?.();
-      this.hud.clearHits();
       this.map.hide();
     }
     this.inventoryView.show(state === 'inventory', this.inventory);
@@ -412,6 +413,7 @@ export class Game {
     if (this.hurtTimer > 0) return;
     this.hurtTimer = config.hurtRecovery;
     this.player.health = Math.max(0, this.player.health - Math.max(1, amount - this.inventory.armor));
+    this.effects.damage();
     this.audio.effect('hurt');
     this.notify(message);
     if (this.player.health) this.save();
@@ -424,6 +426,8 @@ export class Game {
     }
     const { coins, bag } = this.inventory.snapshot();
     if (this.level === config.levels) {
+      this.presentReward('portal', this.world.exit, 0.96);
+      this.audio.effect('portal');
       this.finish('victory', `You escaped with ${coins} ${coins === 1 ? 'coin' : 'coins'}.`);
       return;
     }
@@ -436,6 +440,12 @@ export class Game {
       console.warn(error);
       return;
     }
+    const arrival = {
+      x: this.player.x - Math.sin(this.player.yaw) * 1.1,
+      z: this.player.z - Math.cos(this.player.yaw) * 1.1,
+    };
+    this.presentReward('portal', arrival, 1);
+    this.audio.effect('portal');
     this.notify(`Depth ${this.level}`);
     this.save();
   }
@@ -478,6 +488,7 @@ export class Game {
     }
     this.inventory.remove(slot, 1);
     this.player.health = Math.min(config.maxHealth, this.player.health + amount);
+    this.effects.reward('pickup');
     this.audio.effect('pickup');
     this.notify('Health restored');
     return this.changeInventory(true);
@@ -489,50 +500,77 @@ export class Game {
     if (!stack) return false;
     const point = dropPoint(this.world, this.player, this.player.yaw + Math.PI, 0.65);
     const dropped = this.inventory.remove(slot, half ? Math.ceil(stack.quantity / 2) : stack.quantity);
-    this.loot.spawn(point, dropped, { blocked: true });
+    this.loot.spawn(point, dropped, { blocked: true, visualTime: this.effects.time });
     this.invalidateFrame();
     this.notify(`Dropped ${items[dropped.id].name}`);
     return this.changeInventory(true);
   }
 
   openChest = chest => {
-    chest.openedAt = performance.now() / 1000;
-    const found = this.loot.open(this.seed, chest, this.player);
+    chest.openedAt = this.effects.time;
+    const found = this.loot.open(this.seed, chest, this.player, this.effects.time);
+    this.presentReward('chest', chest, 0.48);
     this.audio.effect('chest');
     this.notify(`Chest loot: ${found}`, 4);
   };
+
+  presentReward(kind, point, height) {
+    this.effects.reward(kind);
+    this.effects.burst(kind, point.x, this.world.elevationAt(point.x, point.z) + height, point.z, this.renderer.reducedMotion);
+  }
+
+  presentPickup(object) {
+    this.presentReward('pickup', object, object.type === 'key' ? 0.56 : 0.26);
+  }
 
   interact() {
     if (this.state !== 'playing' || !this.input.active || !this.renderer.available) return;
     const target = findInteraction(this.objects, this.player, this.world);
     if (!target) this.openInventory();
-    else if (activate(target, this)) this.save();
+    else if (activate(target, this)) {
+      if (target.type === 'door' || target.type === 'secret') this.presentReward('gate', target, 0.92);
+      if (target.type === 'key') {
+        target.visualPickedAt = this.effects.time;
+        this.presentPickup(target);
+      }
+      this.save();
+    }
   }
 
   attack() {
     if (this.state !== 'playing' || !this.input.active || !this.renderer.available) return;
     const result = this.combat.attack(this.player, this.world, this.enemies.active, this.inventory.bonus);
     if (!result) return;
+    const effects = this.effects;
+    effects?.attack(Boolean(result.hit));
     this.audio.effect(result.sound);
     if (!result.hit) {
       const wall = findInteraction(this.objects.filter(object => object.breakable), this.player, this.world);
       if (!wall || Math.hypot(wall.x - this.player.x, wall.z - this.player.z) > items[this.combat.weapon].range) return;
       wall.cracks = (wall.cracks ?? 0) + result.damage;
       this.audio.effect('strike');
+      effects?.attack(true);
+      effects?.burst('strike', wall.x, 1.18, wall.z, this.renderer.reducedMotion);
       if (wall.cracks >= 15) {
         if (activate(wall, this)) this.save();
       } else this.notify('The cracked stone shifts.');
       return;
     }
     this.audio.effect('strike');
-    this.hud.hit(result.hit, result.damage, performance.now() / 1000);
+    const { hit } = result;
+    const time = effects?.time ?? performance.now() / 1000;
+    const y = this.world.elevationAt(hit.x, hit.z) + (hit.guardian ? 1.21 : 1.06);
+    effects?.burst(hit.guardian ? 'guardian' : 'strike', hit.x, y, hit.z, this.renderer.reducedMotion);
+    this.hud.hit(hit, result.damage, time, y + 0.37);
     if (!result.hit.health) {
+      hit.defeatedAt = time;
       this.notify(result.hit.guardian ? 'Vault guardian defeated' : 'Sentinel defeated');
       this.save();
     }
   }
 
   update(dt, time) {
+    this.effects.update(dt);
     this.combat.update(dt);
     this.player.look(this.input, 0.002 * this.settings.sensitivity, dt);
     this.accumulator += dt;
@@ -540,7 +578,7 @@ export class Game {
       this.player.update(this.input, this.world, config.fixedStep);
       this.accumulator -= config.fixedStep;
     }
-    if (this.loot.update(this.player, this.inventory, time, this.notify, this.audio)) {
+    if (this.loot.update(this.player, this.inventory, time, this.notify, this.audio, this.effects.time)) {
       this.combat.equip(this.inventory.weapon);
       this.inventoryView.updateHotbar(this.inventory);
       this.save();
@@ -554,7 +592,6 @@ export class Game {
     this.notices = this.notices.filter(notice => notice.expiresAt > time);
     this.enemies.update(this.player, this.world, dt, this.damage, !this.hurtTimer);
     this.hazards.update(this.player, dt, this);
-    this.app.classList.toggle('hurt', this.hurtTimer > 0.76);
     if (this.audio.ready) this.audio.torch(nearbyTorches(this.world, this.player.x, this.player.z).distance, time);
     this.hud.update({
       health: this.player.health, level: this.level, levels: config.levels, ...this.inventory,
@@ -595,9 +632,13 @@ export class Game {
     }
     if (this.state === 'playing' || this.redraw || (this.hasAnimatedMenu() && time - (this.lastDraw ?? 0) >= 1 / 30)) {
       try {
-        this.renderer.draw(this.state === 'menu' ? this.menuCamera : this.player, time,
-          this.state === 'playing' ? this.combat : null, this.hazards.time);
-        if (this.state === 'playing') this.hud.drawHits(time, (x, y, z) => this.renderer.project(x, y, z));
+        const menu = this.state === 'menu';
+        this.renderer.draw(menu ? this.menuCamera : this.player, time,
+          this.state === 'playing' ? this.combat : null, this.hazards.time, menu ? undefined : this.effects);
+        if (this.state === 'playing') {
+          this.hud.drawHits(this.effects.time, (x, y, z) => this.renderer.project(x, y, z), this.renderer.reducedMotion);
+          this.hud.drawFeedback?.(this.effects, this.player.health, this.renderer.reducedMotion);
+        }
         this.lastDraw = time;
         this.redraw = false;
       } catch (error) {

@@ -4,7 +4,7 @@ import { warningCueDuration } from './Audio.js';
 export const hazardTip = Object.freeze({ center: 0.258, height: 0.085 });
 const tipTop = hazardTip.center + hazardTip.height / 2;
 const dangerHeight = 0.12;
-const impactProgress = 0.48;
+export const fallingImpactProgress = 0.48;
 const ceilingY = 2.32;
 
 const profiles = {
@@ -108,7 +108,7 @@ export class Hazards {
         device.progress = (elapsed - profile.warning) / profile.active;
         let dangerTop = profile.height;
         if (kind === 'falling') {
-          const fall = Math.min(1, device.progress / impactProgress);
+          const fall = Math.min(1, device.progress / fallingImpactProgress);
           device.effectY = ceilingY - 2 * fall ** 2;
           device.dangerous = fall === 1;
           if (device.dangerous && !wasDangerous && distance < 5) audio.effect('fall');
