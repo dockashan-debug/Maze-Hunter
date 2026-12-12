@@ -12,7 +12,7 @@ import { DungeonMap } from '../ui/DungeonMap.js';
 import { HUD } from '../ui/HUD.js';
 import { InventoryView } from '../ui/InventoryView.js';
 import { Menu } from '../ui/Menu.js';
-import { nearbyTorches } from '../world/TorchLighting.js';
+import { Exploration } from '../world/Exploration.js';
 import { VisualEffects } from '../world/VisualEffects.js';
 import { FrameLoop } from './FrameLoop.js';
 import { Input } from './Input.js';
@@ -77,11 +77,10 @@ export class Game {
       onInteract: () => this.interact(),
       onAttack: () => this.attack(),
       onInventory: () => this.openInventory(),
-      onInventoryClose: () => this.closeInventory(),
       onSelect: index => this.selectSlot(index),
       onScroll: direction => this.selectSlot(this.inventory.selected + direction),
-      onUse: () => this.useItem(this.inventory.selected),
-      onMap: () => this.map.toggle(),
+      onUse: () => this.useQuickItem(),
+      onMap: () => this.openInventory('map'),
     }, signal);
     this.hud = new HUD();
     this.inventoryView = new InventoryView({
@@ -90,7 +89,10 @@ export class Game {
       move: (from, to, split) => this.changeInventory(this.inventory.move(from, to, split)),
       equip: slot => this.changeInventory(this.inventory.toggleEquip(slot)),
       use: slot => this.useItem(slot),
+      quickUse: () => this.useQuickItem(),
+      salvage: slot => this.salvageArmor(slot),
       drop: (slot, half) => this.dropItem(slot, half),
+      drawMap: () => this.map.draw(this.player, this.objects, this.exploration),
     }, signal);
     this.menu = new Menu({
       start: () => this.requestNewRun('start'), continue: () => this.start('continue'),
@@ -170,12 +172,14 @@ export class Game {
     this.invalidateFrame();
   }
 
-  prepareLevel({ seed, level, coins = 0, keys = 0, bag, health = config.maxHealth, position, drops,
+  prepareLevel({ seed, level, coins = 0, keys = 0, bag, health = config.maxHealth, position, drops, explored,
     generation = currentGeneration }, { world, objects, enemies } = createLevel(seed, level, generation)) {
     const inventory = new Inventory(coins, keys, bag);
     const player = new Player(position ?? world.start);
     player.health = health;
     player.ground = world.elevationAt(player.x, player.z);
+    const exploration = new Exploration(world, explored);
+    exploration.reveal(player);
     const combat = new Combat();
     combat.equip(inventory.weapon);
     const loot = new GroundLoot(objects, world, drops, object => this.presentPickup(object));
@@ -187,7 +191,7 @@ export class Game {
       x: world.start.x + 0.6, z: world.start.z + 0.59, height: -0.09, pitch: 0.035,
     };
     menuCamera.yaw = Math.atan2(menuCamera.x - firstTorch.x, menuCamera.z - firstTorch.z) + 0.34;
-    return { seed, level, generation, inventory, world, objects, enemies, player, combat, loot, hazards, guardian, guardianMaxHealth,
+    return { seed, level, generation, inventory, world, objects, enemies, player, combat, loot, hazards, guardian, guardianMaxHealth, exploration,
       effects: new VisualEffects(), menuCamera, saveTimer: 0, accumulator: 0, hurtTimer: position ? 1 : 0, notices: [] };
   }
 
@@ -334,14 +338,13 @@ export class Game {
     if (state !== 'inventory') this.inventoryFromPause = false;
     this.screenMessage = message;
     this.hud.root.hidden = state !== 'playing';
+    this.audio.setMusic?.(state === 'playing');
     if (state !== 'playing') {
       this.input.release();
       this.player.settleLook();
-      this.audio.torch(Infinity, 0);
       this.audio.stopHazardCues?.();
-      this.map.hide();
     }
-    this.inventoryView.show(state === 'inventory', this.inventory);
+    this.inventoryView.show(state === 'inventory', this.inventory, this.inventoryTab);
     this.menu.show(state, message, {
       status: this.checkpointStatus,
       feedback: [this.runtimeFeedback, this.checkpointFeedback, this.audioFeedback].filter(Boolean).join(' '),
@@ -375,8 +378,11 @@ export class Game {
   save() {
     if (!this.player.health) return;
     const { x, z, yaw, pitch, health } = this.player;
+    // Include sightlines from the exact saved position, even between tile crossings.
+    this.exploration.reveal(this.player, true);
     const run = { seed: this.seed, level: this.level, generation: this.generation, ...this.inventory.snapshot(), health,
       position: { x, z, yaw, pitch },
+      explored: this.exploration.snapshot(),
       used: this.objects.filter(item => item.used && item.type !== 'loot').map(item => item.id),
       drops: this.loot.snapshot(), defeated: this.enemies.active.filter(enemy => !enemy.health).map(enemy => enemy.id),
     };
@@ -455,11 +461,17 @@ export class Game {
     this.save();
   }
 
-  openInventory() {
-    const fromPause = this.state === 'paused' && this.graphicsStatus !== 'lost';
+  openInventory(tab = 'inventory') {
+    if (this.state === 'inventory') {
+      if (this.inventoryView.tab === tab) return this.closeInventory();
+      this.inventoryView.showTab(tab, true);
+      return;
+    }
+    const fromPause = this.state === 'paused' && this.graphicsStatus !== 'lost' && this.menu.panel?.hidden !== false;
     if (!fromPause && this.state !== 'playing') return;
     if (!fromPause) this.save();
     this.inventoryFromPause = fromPause;
+    this.inventoryTab = tab;
     this.audio.effect('select');
     this.show('inventory');
   }
@@ -490,6 +502,20 @@ export class Game {
     this.audio.effect('select');
     this.save();
     return true;
+  }
+
+  useQuickItem() {
+    const slot = this.inventory.potionSlot();
+    if (slot >= 0) return this.useItem(slot);
+    this.notify('No health potions available.');
+    return false;
+  }
+
+  salvageArmor(slot) {
+    if (this.state !== 'inventory') return 0;
+    const quantity = this.inventory.salvage(slot);
+    if (quantity) this.changeInventory(true);
+    return quantity;
   }
 
   useItem(slot) {
@@ -541,9 +567,10 @@ export class Game {
   interact() {
     if (this.state !== 'playing' || !this.input.active || !this.renderer.available) return;
     const target = findInteraction(this.objects, this.player, this.world);
-    if (!target) this.openInventory();
-    else if (activate(target, this)) {
-      if (target.type === 'door' || target.type === 'secret') this.presentReward('gate', target, 0.92);
+    if (target && activate(target, this)) {
+      if (target.type === 'door' || target.type === 'secret') {
+        this.presentReward('gate', target, 0.92);
+      }
       if (target.type === 'key') {
         target.visualPickedAt = this.effects.time;
         this.presentPickup(target);
@@ -593,6 +620,7 @@ export class Game {
       this.player.update(this.input, this.world, config.fixedStep);
       this.accumulator -= config.fixedStep;
     }
+    this.exploration.reveal(this.player);
     if (this.loot.update(this.player, this.inventory, time, this.notify, this.audio, this.effects.time)) {
       this.combat.equip(this.inventory.weapon);
       this.inventoryView.updateHotbar(this.inventory);
@@ -609,7 +637,6 @@ export class Game {
     }
     this.enemies.update(this.player, this.world, dt, this.damage, !this.hurtTimer);
     this.hazards.update(this.player, dt, this);
-    if (this.audio.ready) this.audio.torch(nearbyTorches(this.world, this.player.x, this.player.z).distance, time);
     const { guardian, guardianMaxHealth } = this;
     this.hud.update({
       health: this.player.health, level: this.level, levels: config.levels, coins: this.inventory.coins, keys: this.inventory.keys,
@@ -644,7 +671,6 @@ export class Game {
       }
       try {
         this.update(delta, time);
-        this.map.draw(this.player, this.objects, time);
       } catch (error) {
         console.warn(error);
         this.pauseAfterFailure(runtimeMessage(new RuntimeFailure('simulation', error)));

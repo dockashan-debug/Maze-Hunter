@@ -105,6 +105,21 @@ test('inventory, equipment, hotbar and uncollected drops restore for the current
   assert.equal(loot.nextId, 1004);
 });
 
+test('charted tiles and salvaged scraps round-trip with the existing checkpoint generation', t => {
+  storageFor(t, JSON.stringify(current));
+  const { run, level } = readRun();
+  const inventory = new Inventory(run.coins, run.keys, run.bag);
+  assert.equal(inventory.salvage('chest'), 4);
+  const updated = { ...run, ...inventory.snapshot(), explored: [83, 84, 85] };
+  assert.equal(writeRun(updated, level), 'saved');
+  const restored = readRun().run;
+  assert.equal(restored.generation, current.generation);
+  assert.deepEqual(restored.explored, [83, 84, 85]);
+  assert.deepEqual(restored.used, current.used);
+  assert(restored.bag.slots.some(stack => stack?.id === 'ironScrap' && stack.quantity === 4));
+  assert.equal(restored.bag.gear.chest, null);
+});
+
 test('missing, corrupt, unsupported and inaccessible storage are distinct', t => {
   const storage = storageFor(t);
   assert.deepEqual(readRun(), { status: 'missing' });

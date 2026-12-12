@@ -18,10 +18,12 @@ export class Input {
         if (!event.repeat) actions.onEscape();
         return;
       }
-      if (!this.locked || !this.captureRequested) {
-        if (!event.repeat && (event.code === 'KeyE' || event.code === 'KeyI')) actions.onInventoryClose?.();
+      if (event.code === 'KeyI' || event.code === 'KeyM') {
+        event.preventDefault();
+        if (!event.repeat) (event.code === 'KeyI' ? actions.onInventory : actions.onMap)?.();
         return;
       }
+      if (!this.locked || !this.captureRequested) return;
       if (movement.has(event.code)) {
         event.preventDefault();
         if (!event.repeat) this.keys.add(event.code);
@@ -31,9 +33,7 @@ export class Input {
       const action = {
         Space: () => { this.jumpRequested = true; },
         KeyE: actions.onInteract,
-        KeyI: actions.onInventory,
         KeyF: actions.onUse,
-        KeyM: actions.onMap,
       }[event.code];
       if (!action && !number) return;
       event.preventDefault();

@@ -1,4 +1,5 @@
 import { RuntimeFailure } from '../core/RuntimeFailure.js';
+import { dungeonMusic } from './DungeonMusic.js';
 
 const effects = {
   plate: [[98, 0.15, 'triangle', 0.14], [220, 0.16, 'noise', 0.08]],
@@ -19,12 +20,12 @@ const effects = {
   hurt: [[98, 0.26, 'sawtooth', 0.12], [180, 0.21, 'noise', 0.2]],
 };
 const hazardCues = new Set(['plate', 'warning', 'fall']);
-const ambienceInterval = 1 / 30;
+const musicVolume = 0.26;
 export const warningCueDuration = Math.max(...effects.warning.map(([, duration, , , delay = 0]) => duration + delay));
 
 export class DungeonAudio {
   hazardSources = new Set();
-  ambienceGain = 0;
+  musicPlaying = false;
 
   constructor(onFailure) {
     this.onFailure = onFailure;
@@ -43,17 +44,15 @@ export class DungeonAudio {
         const samples = noise.getChannelData(0);
         for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
 
-        const source = context.createBufferSource();
-        source.buffer = noise;
-        source.loop = true;
-        const filter = context.createBiquadFilter();
-        filter.type = 'bandpass';
-        filter.frequency.value = 450;
-        const ambience = context.createGain();
-        ambience.gain.value = 0;
-        source.connect(filter).connect(ambience).connect(master);
-        source.start();
-        Object.assign(this, { context, master, noise, ambience, ambientSource: source });
+        const music = context.createBufferSource();
+        music.buffer = dungeonMusic(context);
+        music.loop = true;
+        const musicGain = context.createGain();
+        musicGain.gain.value = this.musicPlaying ? musicVolume : 0;
+        music.connect(musicGain);
+        musicGain.connect(master);
+        music.start();
+        Object.assign(this, { context, master, noise, musicGain, music });
       } catch (error) {
         this.initializationFailed = true;
         if (context) Promise.resolve().then(() => context.close()).catch(() => {});
@@ -94,15 +93,12 @@ export class DungeonAudio {
     return this.context?.state === 'running';
   }
 
-  torch(distance, time) {
-    if (!this.context || this.context.state === 'closed' || (!this.ready && distance < 6)) return;
-    const gain = distance < 6 ? (1 - distance / 6) * (0.065 + 0.021 * Math.sin(time * 21)) : 0;
-    if (gain === this.ambienceGain) return;
-    // Update the quiet torch flutter at 30 Hz; fades to or from silence happen immediately.
-    if (gain && this.ambienceGain && time - this.ambienceTime < ambienceInterval - 1e-9) return;
-    this.ambience.gain.setTargetAtTime(gain, this.context.currentTime, 0.08);
-    this.ambienceGain = gain;
-    this.ambienceTime = time;
+  setMusic(playing) {
+    if (this.musicPlaying === playing) return;
+    this.musicPlaying = playing;
+    if (this.musicGain && this.context.state !== 'closed') {
+      this.musicGain.gain.setTargetAtTime(playing ? musicVolume : 0, this.context.currentTime, 0.13);
+    }
   }
 
   effect(name) {
@@ -150,12 +146,13 @@ export class DungeonAudio {
   async dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    const { context, ambientSource, master } = this;
-    this.context = this.ambientSource = this.master = this.ambience = this.noise = null;
+    const { context, music, musicGain, master } = this;
+    this.context = this.music = this.musicGain = this.master = this.noise = null;
     this.stopHazardCues();
     if (!context || context.state === 'closed') return;
-    ambientSource?.stop();
-    ambientSource?.disconnect();
+    music?.stop();
+    music?.disconnect();
+    musicGain?.disconnect();
     master?.disconnect();
     try {
       await context.close();

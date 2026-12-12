@@ -11,7 +11,7 @@ function availableActions(stack) {
   const item = items[stack?.id];
   return {
     use: Boolean(item?.heal), equip: Boolean(item?.slot), split: stack?.quantity >= 2,
-    move: Boolean(stack), drop: Boolean(stack),
+    move: Boolean(stack), drop: Boolean(stack), salvage: Boolean(item?.armor),
   };
 }
 
@@ -24,7 +24,11 @@ export class InventoryView {
   status = document.querySelector('#inventory-status');
   closeButton = document.querySelector('#inventory-close');
   heldItem = document.querySelector('#held-item');
-  actionButtons = Object.fromEntries(['use', 'equip', 'drop', 'split', 'move'].map(action => [
+  quickUse = document.querySelector('#quick-use');
+  quickUseHint = document.querySelector('#quick-use-hint');
+  tabs = { inventory: document.querySelector('#inventory-tab'), map: document.querySelector('#map-tab') };
+  panels = { inventory: document.querySelector('#inventory-items'), map: document.querySelector('#dungeon-map') };
+  actionButtons = Object.fromEntries(['use', 'equip', 'drop', 'split', 'move', 'salvage'].map(action => [
     action, document.querySelector(`#item-${action}`),
   ]));
 
@@ -38,8 +42,19 @@ export class InventoryView {
       ...this.build(document.querySelector('#inventory-hotbar'), slots.slice(0, hotbarSize)),
     ];
     this.closeButton.addEventListener('click', actions.close, options);
+    this.quickUse.addEventListener('click', () => {
+      this.salvageStack = null;
+      this.moveMode = null;
+      this.setStatus(this.actions.quickUse() ? 'Health restored.' : 'Health is already full.');
+      this.render();
+    }, options);
+    for (const [tab, button] of Object.entries(this.tabs)) {
+      button.addEventListener('click', () => this.showTab(tab), options);
+    }
     for (const [action, button] of Object.entries(this.actionButtons)) {
-      button.addEventListener('click', () => this.doAction(action), options);
+      button.addEventListener('click', event => {
+        if (action !== 'salvage' || !(event.detail > 1)) this.doAction(action);
+      }, options);
     }
     this.root.addEventListener('click', event => {
       const button = event.target.closest('[data-slot]');
@@ -135,7 +150,7 @@ export class InventoryView {
     });
   }
 
-  show(visible, inventory) {
+  show(visible, inventory, tab = 'inventory') {
     this.inventory = inventory;
     if (!visible && this.root.open) this.root.close();
     if (visible) {
@@ -144,15 +159,31 @@ export class InventoryView {
         this.hovered = undefined;
         this.dragged = undefined;
         this.select(inventory.selected);
-      }
-      this.render();
-      if (opening) {
+        this.showTab(tab);
         this.root.showModal();
         this.closeButton.focus({ preventScroll: true });
-      }
+      } else if (this.tab === 'inventory') this.render();
     } else {
       this.updateHotbar(inventory);
     }
+  }
+
+  showTab(tab, focus = false) {
+    if (this.tab !== tab) {
+      this.tab = tab;
+      this.salvageStack = null;
+      this.moveMode = null;
+      this.setStatus('');
+      for (const [name, button] of Object.entries(this.tabs)) {
+        const active = name === tab;
+        button.setAttribute('aria-selected', String(active));
+        button.tabIndex = active ? 0 : -1;
+        this.panels[name].hidden = !active;
+      }
+    }
+    if (tab === 'map') this.actions.drawMap();
+    else this.render();
+    if (focus) this.tabs[tab].focus();
   }
 
   selectedButton() {
@@ -170,12 +201,23 @@ export class InventoryView {
       return;
     }
     if (event.key === 'Tab') {
-      const stops = [...this.root.querySelectorAll('button')].filter(button => !button.disabled && button.tabIndex >= 0);
+      const stops = [...this.root.querySelectorAll('button')]
+        .filter(button => !button.disabled && button.tabIndex >= 0 && button.getClientRects().length);
       const boundary = event.shiftKey ? stops[0] : stops.at(-1);
       if (event.target === boundary) {
         event.preventDefault();
         (event.shiftKey ? stops.at(-1) : stops[0]).focus();
       }
+      return;
+    }
+    if (event.target === this.actionButtons.salvage && event.repeat && ['Enter', ' '].includes(event.key)) {
+      event.preventDefault();
+      return;
+    }
+    if (Object.values(this.tabs).includes(event.target) && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const tab = event.key === 'Home' || (event.key !== 'End' && this.tab === 'map') ? 'inventory' : 'map';
+      this.showTab(tab, true);
       return;
     }
     const button = event.target.closest('[data-slot]');
@@ -199,6 +241,7 @@ export class InventoryView {
   select(slot) {
     this.selection = slot;
     this.moveMode = null;
+    this.salvageStack = null;
     this.setTabStop(this.selectedButton());
     this.setStatus('');
   }
@@ -210,7 +253,19 @@ export class InventoryView {
   doAction(action) {
     const stack = this.inventory.get(this.selection);
     if (!availableActions(stack)[action]) return;
-    if (action === 'split' || action === 'move') {
+    if (action !== 'salvage') this.salvageStack = null;
+    if (action === 'salvage') {
+      this.moveMode = null;
+      if (this.salvageStack === stack) {
+        const quantity = this.actions.salvage(this.selection);
+        this.salvageStack = null;
+        this.setStatus(quantity ? `Recovered Iron Scraps ×${quantity}.` : 'Make room for the scraps in your pack first.');
+      } else {
+        this.salvageStack = stack;
+        const item = items[stack.id];
+        this.setStatus(`Break down ${item.name} for Iron Scraps ×${item.armor}?`);
+      }
+    } else if (action === 'split' || action === 'move') {
       this.moveMode = action;
       this.setStatus(action === 'split' ? `Select a destination for ${Math.ceil(stack.quantity / 2)} items.`
         : 'Select a destination slot.');
@@ -228,6 +283,8 @@ export class InventoryView {
     for (const button of this.hudButtons) this.paint(button, true);
     const name = items[inventory.weapon].name;
     if (this.heldItem.textContent !== name) this.heldItem.textContent = name;
+    const potionAvailable = inventory.potionSlot() >= 0;
+    if (this.quickUseHint.hidden === potionAvailable) this.quickUseHint.hidden = !potionAvailable;
   }
 
   render() {
@@ -241,8 +298,12 @@ export class InventoryView {
     }
     const enabled = availableActions(this.inventory.get(this.selection));
     const focused = document.activeElement;
+    this.quickUse.disabled = this.inventory.potionSlot() < 0;
     for (const [action, button] of Object.entries(this.actionButtons)) button.disabled = !enabled[action];
-    if (focused?.disabled && Object.values(this.actionButtons).includes(focused)) this.selectedButton().focus();
+    if (focused?.disabled && (focused === this.quickUse || Object.values(this.actionButtons).includes(focused))) {
+      this.selectedButton().focus();
+    }
+    this.actionButtons.salvage.textContent = this.salvageStack ? 'Confirm salvage' : 'Salvage';
     this.actionButtons.equip.textContent = typeof this.selection === 'string' ? 'Unequip' : 'Equip';
     this.availability.textContent = enabled.move ? [
       !enabled.use && 'Use requires a consumable.',

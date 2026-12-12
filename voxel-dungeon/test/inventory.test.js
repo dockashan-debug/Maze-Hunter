@@ -41,6 +41,13 @@ function fixture(t) {
       ]);
     }
 
+    getClientRects() {
+      for (let node = this; node; node = node.parentElement) {
+        if (node.hidden) return [];
+      }
+      return [{}];
+    }
+
     setAttribute(key, value) { this.attributes.set(key, value); }
     getAttribute(key) { return this.attributes.get(key); }
     addEventListener(type, handler) { this.handlers.set(type, handler); }
@@ -94,16 +101,22 @@ function fixture(t) {
   const previous = add('dungeon', 'canvas');
   const root = add('inventory', 'dialog');
   const close = add('inventory-close', 'button', root);
-  const gear = add('equipment-grid', 'div', root);
-  const pack = add('pack-grid', 'div', root);
-  const bar = add('inventory-hotbar', 'div', root);
+  const inventoryTab = add('inventory-tab', 'button', root);
+  const mapTab = add('map-tab', 'button', root);
+  const panel = add('inventory-items', 'section', root);
+  const mapPanel = add('dungeon-map', 'section', root);
+  const gear = add('equipment-grid', 'div', panel);
+  const pack = add('pack-grid', 'div', panel);
+  const bar = add('inventory-hotbar', 'div', panel);
+  const quickUse = add('quick-use', 'button', panel);
+  add('quick-use-hint');
   gear.columns = 2;
   pack.columns = bar.columns = 9;
-  const details = add('item-details', 'div', root);
+  const details = add('item-details', 'div', panel);
   const title = add('item-name', 'strong');
   details.append(new Element('span'), title, new Element('small'), new Element('p'), new Element('p'));
-  const controls = Object.fromEntries(['use', 'equip', 'split', 'move', 'drop'].map(action => [
-    action, add(`item-${action}`, 'button', root),
+  const controls = Object.fromEntries(['use', 'equip', 'split', 'move', 'drop', 'salvage'].map(action => [
+    action, add(`item-${action}`, 'button', panel),
   ]));
   for (const id of ['item-preview', 'item-availability', 'inventory-status', 'inventory-coins',
     'armor-rating', 'character-preview', 'held-item', 'hotbar']) add(id);
@@ -121,13 +134,17 @@ function fixture(t) {
     escape: track('escape', closeInventory),
     equip: track('equip', slot => inventory.toggleEquip(slot)),
     use: track('use', slot => inventory.remove(slot, 1)),
+    quickUse: track('quickUse', () => inventory.remove(inventory.potionSlot(), 1)),
+    salvage: track('salvage', slot => inventory.salvage(slot)),
     move: track('move', (from, to, split) => inventory.move(from, to, split)),
     drop: track('drop', (slot, half) => inventory.remove(slot, half ? Math.ceil(inventory.get(slot).quantity / 2) : inventory.get(slot).quantity)),
+    drawMap: track('map', noop),
   });
   const slot = address => view.buttons.find(button => button.dataset.slot === address);
   previous.focus();
   view.show(true, inventory);
-  return { doc, view, inventory, root, close, previous, slot, title, controls, calls, elements, gear, pack, bar };
+  return { doc, view, inventory, root, close, previous, slot, title, controls, calls, elements, gear, pack, bar,
+    inventoryTab, mapTab, panel, mapPanel, quickUse };
 }
 
 test('hover and focus leave the selected item and Equip target intact', t => {
@@ -262,4 +279,69 @@ test('inspection leaves the equipped and active hotbar state intact', t => {
   assert.equal(elements.get('#hotbar').children[1].dataset.display, 'potion:5:true:false');
   view.show(true, inventory);
   assert.equal(slot(1).getAttribute('aria-pressed'), 'true');
+});
+
+test('quick use prefers the active potion but can reach the backpack without selecting it', t => {
+  const { inventory, quickUse, view, title } = fixture(t);
+  inventory.move(1, 15);
+  view.render();
+  quickUse.click();
+  assert.equal(inventory.get(15).quantity, 4);
+  assert.equal(inventory.selected, 0);
+  assert.equal(title.textContent, 'Knife');
+  inventory.set(0, { id: 'potion', quantity: 1 });
+  quickUse.click();
+  assert.equal(inventory.get(0), null);
+  assert.equal(inventory.get(15).quantity, 4);
+});
+
+test('salvage requires confirmation and ignores double-clicks or a different selected stack', t => {
+  const { inventory, view, slot, controls, calls } = fixture(t);
+  inventory.add('helmet', 1);
+  inventory.add('chestplate', 1);
+  view.render();
+  slot(2).click();
+  controls.salvage.click();
+  assert.equal(controls.salvage.textContent, 'Confirm salvage');
+  controls.salvage.emit('click', { detail: 2 });
+  assert.deepEqual(calls, []);
+  assert.equal(inventory.get(2).id, 'helmet');
+  slot(3).click();
+  controls.salvage.click();
+  assert.deepEqual(calls, []);
+  controls.salvage.click();
+  assert.deepEqual(calls, [['salvage', 3]]);
+  assert.equal(inventory.get(2).id, 'helmet');
+  assert.deepEqual(inventory.get(3), { id: 'ironScrap', quantity: 4 });
+});
+
+test('equipped armor is preserved if the pack cannot hold all the scraps', () => {
+  const inventory = new Inventory();
+  inventory.set('chest', { id: 'chestplate', quantity: 1 });
+  for (let i = 0; i < inventory.slots.length; i++) inventory.set(i, { id: 'knife', quantity: 1 });
+  inventory.set(0, { id: 'ironScrap', quantity: 30 });
+  const before = inventory.snapshot();
+  assert.equal(inventory.salvage('chest'), 0);
+  assert.deepEqual(inventory.snapshot(), before);
+  assert.equal(inventory.armor, 4);
+  inventory.remove(1, 1);
+  assert.equal(inventory.salvage('chest'), 4);
+  assert.equal(inventory.get('chest'), null);
+  assert.equal(inventory.armor, 0);
+  assert.equal(inventory.get(0).quantity, 32);
+  assert.equal(inventory.get(1).quantity, 2);
+});
+
+test('the map tab draws on selection and keeps Tab focus out of the hidden inventory panel', t => {
+  const { doc, close, inventoryTab, mapTab, panel, mapPanel, calls } = fixture(t);
+  inventoryTab.focus();
+  inventoryTab.emit('keydown', { key: 'ArrowRight' });
+  assert.equal(doc.activeElement, mapTab);
+  assert.equal(mapTab.tabIndex, 0);
+  assert.equal(inventoryTab.tabIndex, -1);
+  assert.equal(mapPanel.hidden, false);
+  assert.equal(panel.hidden, true);
+  assert.deepEqual(calls, [['map']]);
+  assert(mapTab.emit('keydown', { key: 'Tab' }).defaultPrevented);
+  assert.equal(doc.activeElement, close);
 });

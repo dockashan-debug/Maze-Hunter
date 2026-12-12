@@ -43,28 +43,24 @@ test('switching floors or replacing the torch layout refreshes stationary lighti
   assert.equal(nearbyTorches(newWorld, 0, 0).distance, Infinity);
 });
 
-test('ambience avoids redundant gain targets and mutes immediately on repeated pauses', () => {
+test('music schedules one gain change per play or pause transition', () => {
   const audio = new DungeonAudio(assert.fail);
   const targets = [];
-  audio.ambience = { gain: { setTargetAtTime: gain => targets.push(gain) } };
+  audio.musicGain = { gain: { setTargetAtTime: gain => targets.push(gain) } };
   audio.context = { state: 'running' };
-  audio.torch(Infinity, 0);
-  audio.torch(7, 0);
+  audio.setMusic(false);
   assert.deepEqual(targets, []);
-  audio.torch(2, 1);
-  audio.torch(2, 1);
-  audio.torch(2, 1 + 1 / 60);
-  audio.torch(2, 1 + 1 / 30);
-  assert.equal(targets.length, 2);
-  assert(targets.every(gain => gain > 0));
+  audio.setMusic(true);
+  audio.setMusic(true);
+  assert.equal(targets.length, 1);
+  assert(targets[0] > 0);
   audio.context.state = 'suspended';
-  audio.torch(Infinity, 0);
-  audio.torch(Infinity, 0);
-  audio.torch(3, 1.04);
-  assert.deepEqual(targets.slice(2), [0]);
+  audio.setMusic(false);
+  audio.setMusic(false);
+  assert.deepEqual(targets.slice(1), [0]);
   audio.context.state = 'running';
-  audio.torch(3, 1.04);
-  assert.equal(targets.length, 4);
+  audio.setMusic(true);
+  assert.deepEqual(targets, [targets[0], 0, targets[0]]);
 });
 
 test('disposing audio stops the loop and closes its context once while pending resume settles', async () => {
@@ -77,7 +73,7 @@ test('disposing audio stops the loop and closes its context once while pending r
     resume: () => new Promise(resolve => { complete = resolve; }),
     async close() { events.push('close'); this.state = 'closed'; },
   };
-  audio.ambientSource = { stop: () => events.push('stop'), disconnect: () => events.push('disconnect loop') };
+  audio.music = { stop: () => events.push('stop'), disconnect: () => events.push('disconnect loop') };
   audio.master = { disconnect: () => events.push('disconnect master') };
   const resume = audio.unlock();
   await audio.dispose();

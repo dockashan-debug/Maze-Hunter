@@ -37,59 +37,78 @@
         </div>
         <div class="combat-bar">
           <span id="held-item">Fists</span>
+          <span id="quick-use-hint" hidden><kbd>F</kbd> Use potion</span>
           <div id="hotbar" class="slot-grid" aria-label="Hotbar"></div>
         </div>
       </div>
     </div>
 
-    <aside id="dungeon-map" hidden aria-label="Dungeon layout debug map">
-      <strong></strong>
-      <canvas width="360" height="360" aria-label="Top-down dungeon layout"></canvas>
-      <p>Blue start · Green exit · Gold loot · Orange hazards · Purple secrets</p>
-    </aside>
-    <dialog id="inventory" class="inventory-overlay" aria-labelledby="inventory-title" aria-describedby="inventory-help">
+    <dialog id="inventory" class="inventory-overlay" aria-labelledby="inventory-title">
       <div class="inventory-panel">
         <header class="inventory-header">
           <h2 id="inventory-title">Inventory</h2>
           <span class="inventory-balance">Gold <b id="inventory-coins">0</b></span>
-          <button id="inventory-close" type="button" autofocus>Close <kbd>E</kbd></button>
+          <button id="inventory-close" type="button" autofocus>Close</button>
         </header>
-        <p id="inventory-help">Arrow keys navigate slots. Enter or Space selects. Escape returns to pause.</p>
-        <div class="inventory-content">
-          <section class="gear-panel" aria-label="Equipment">
-            <h3>Equipment</h3>
-            <div id="character-preview" class="character-preview" aria-label="Delver preview" role="img">
-              <i class="voxel-head"></i><i class="voxel-body"></i>
-              <i class="voxel-arm left"></i><i class="voxel-arm right"></i>
-              <i class="voxel-leg left"></i><i class="voxel-leg right"></i>
-            </div>
-            <div class="armor-stat">Armor <b id="armor-rating">0</b></div>
-            <div id="equipment-grid" class="equipment-grid" role="group" aria-label="Equipment slots"></div>
-          </section>
-          <section class="pack-panel">
-            <h3>Backpack</h3>
-            <div id="pack-grid" class="slot-grid" role="group" aria-label="Backpack"></div>
-            <h3>Hotbar</h3>
-            <div id="inventory-hotbar" class="slot-grid" role="group" aria-label="Hotbar slots"></div>
-          </section>
-          <section class="item-inspection" aria-label="Selected item and actions">
-            <div id="item-details">
-              <span class="item-detail-label">Selected slot</span>
-              <strong id="item-name"></strong><small></small><p></p><p></p>
-              <img id="item-inspection-icon" alt="" hidden>
-            </div>
-            <div class="item-actions" role="group" aria-label="Item actions" aria-describedby="item-name item-availability">
-              <button id="item-use" type="button" aria-describedby="item-name">Use</button>
-              <button id="item-equip" type="button" aria-describedby="item-name">Equip</button>
-              <button id="item-move" type="button" aria-describedby="item-name">Move</button>
-              <button id="item-split" type="button" aria-describedby="item-name">Split</button>
-              <button id="item-drop" type="button" aria-describedby="item-name">Drop</button>
-            </div>
-            <p id="item-availability"></p>
-            <p id="inventory-status" role="status"></p>
-            <p id="item-preview" aria-hidden="true"></p>
-          </section>
+        <div class="inventory-tabs" role="tablist" aria-label="Inventory and map">
+          <button id="inventory-tab" type="button" role="tab" aria-selected="true" aria-controls="inventory-items">Inventory <kbd>I</kbd></button>
+          <button id="map-tab" type="button" role="tab" aria-selected="false" aria-controls="dungeon-map" tabindex="-1">Map <kbd>M</kbd></button>
         </div>
+        <section id="inventory-items" role="tabpanel" aria-labelledby="inventory-tab" aria-describedby="inventory-help">
+          <p id="inventory-help">Arrow keys navigate slots. Enter or Space selects. Escape returns to pause.</p>
+          <div class="inventory-content">
+            <section class="gear-panel" aria-label="Equipment">
+              <h3>Equipment</h3>
+              <div id="character-preview" class="character-preview" aria-label="Delver preview" role="img">
+                <i class="voxel-head"></i><i class="voxel-body"></i>
+                <i class="voxel-arm left"></i><i class="voxel-arm right"></i>
+                <i class="voxel-leg left"></i><i class="voxel-leg right"></i>
+              </div>
+              <div class="armor-stat">Armor <b id="armor-rating">0</b></div>
+              <div id="equipment-grid" class="equipment-grid" role="group" aria-label="Equipment slots"></div>
+            </section>
+            <section class="pack-panel">
+              <h3>Backpack</h3>
+              <div id="pack-grid" class="slot-grid" role="group" aria-label="Backpack"></div>
+              <div class="hotbar-heading">
+                <h3>Hotbar</h3>
+                <button id="quick-use" type="button" disabled>Use potion</button>
+              </div>
+              <div id="inventory-hotbar" class="slot-grid" role="group" aria-label="Hotbar slots"></div>
+            </section>
+            <section class="item-inspection" aria-label="Selected item and actions">
+              <div id="item-details">
+                <span class="item-detail-label">Selected slot</span>
+                <strong id="item-name"></strong><small></small><p></p><p></p>
+                <img id="item-inspection-icon" alt="" hidden>
+              </div>
+              <div class="item-actions" role="group" aria-label="Item actions" aria-describedby="item-name item-availability">
+                <button id="item-use" type="button" aria-describedby="item-name">Use</button>
+                <button id="item-equip" type="button" aria-describedby="item-name">Equip</button>
+                <button id="item-move" type="button" aria-describedby="item-name">Move</button>
+                <button id="item-split" type="button" aria-describedby="item-name">Split</button>
+                <button id="item-drop" type="button" aria-describedby="item-name">Drop</button>
+                <button id="item-salvage" type="button" aria-describedby="item-name">Salvage</button>
+              </div>
+              <p id="item-availability"></p>
+              <p id="inventory-status" role="status"></p>
+              <p id="item-preview" aria-hidden="true"></p>
+            </section>
+          </div>
+        </section>
+        <section id="dungeon-map" role="tabpanel" aria-labelledby="map-tab" hidden>
+          <div class="map-heading">
+            <strong id="map-depth"></strong>
+            <p id="map-location"></p>
+          </div>
+          <canvas width="480" height="480" role="img" aria-label="Explored dungeon tiles and your current heading" aria-describedby="map-location"></canvas>
+          <ul class="map-legend" aria-label="Map legend">
+            <li class="map-player">You</li>
+            <li class="map-stone">Explored floor</li>
+            <li class="map-door">Locked gate</li>
+            <li class="map-lava">Lava</li>
+          </ul>
+        </section>
       </div>
     </dialog>
 
@@ -135,10 +154,11 @@
           <div><dt>Sprint</dt><dd><kbd>Shift</kbd></dd></div>
           <div><dt>Jump</dt><dd><kbd>Space</kbd></dd></div>
           <div><dt>Interact</dt><dd><kbd>E</kbd></dd></div>
-          <div><dt>Inventory</dt><dd><kbd>I</kbd> or <kbd>E</kbd> away from a target</dd></div>
+          <div><dt>Inventory</dt><dd><kbd>I</kbd></dd></div>
+          <div><dt>Map</dt><dd><kbd>M</kbd></dd></div>
           <div><dt>Attack</dt><dd>Left click</dd></div>
           <div><dt>Hotbar</dt><dd><kbd>1–9</kbd> or scroll</dd></div>
-          <div><dt>Use item</dt><dd><kbd>F</kbd></dd></div>
+          <div><dt>Use potion</dt><dd><kbd>F</kbd></dd></div>
           <div><dt>Pause</dt><dd><kbd>Esc</kbd></dd></div>
         </dl>
       </section>

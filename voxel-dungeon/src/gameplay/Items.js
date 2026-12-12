@@ -16,6 +16,7 @@ export const items = {
   greaves: { name: 'Iron Greaves', rarity: 'rare', icon: 'legs', stack: 1, slot: 'legs', armor: 2, description: 'Jointed guards for both legs.' },
   boots: { name: 'Delver Boots', rarity: 'common', icon: 'boots', stack: 1, slot: 'boots', armor: 1, description: 'Heavy soles and leather ankle guards.' },
   charm: { name: 'Ember Charm', rarity: 'epic', icon: 'charm', stack: 1, slot: 'accessory', bonus: 3, description: 'Adds 3 damage to melee attacks.' },
+  ironScrap: { name: 'Iron Scraps', rarity: 'common', icon: 'scrap', stack: 32, description: 'Metal recovered from salvaged armor.' },
 };
 
 export function validStack(value) {

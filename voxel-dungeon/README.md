@@ -23,17 +23,22 @@ Open the URL Vite prints, normally `http://localhost:5173/`. Select **New Game**
 | Shift | Sprint |
 | Space | Jump |
 | Left click | Attack with the current weapon or fists |
-| E | Interact with the highlighted object, or open and close inventory |
+| E | Interact with the highlighted object |
 | I | Open or close inventory |
+| M | Open or close the explored map |
 | 1–9 / mouse wheel | Select hotbar slot |
-| F | Use the potion in the selected slot |
+| F | Use a health potion, starting with the selected slot |
 | Escape | Pause and release the mouse |
 
 Push loose stone with **E**. You can also break cracked stone with repeated attacks. Chest contents spill onto the ground. Walk near coins, keys, potions, and equipment to collect them. If your pack is full, items stay on the floor. Items you drop can be picked up after you step away and return.
 
-Drag items between slots, or select an item and choose **Move** or **Split**, then choose a destination. **Equip** moves an item to its matching equipment slot. A hotbar weapon takes priority over your main weapon. Use potions from either the hotbar or the inventory.
+Drag items between slots, or select an item and choose **Move** or **Split**, then choose a destination. **Equip** moves an item to its matching equipment slot. A hotbar weapon takes priority over your main weapon. Select **Use** on a potion or use the **Use potion** button beside the inventory hotbar. The quick action can also use a potion from your backpack.
 
-Adjust volume and mouse sensitivity under **Settings**. Progress and settings are saved in LocalStorage.
+Select armor and choose **Salvage**, then **Confirm salvage**, to turn it into Iron Scraps. Armor yields one scrap per point of protection. Equipped armor needs enough room for the scraps in your pack.
+
+The Map tab shows your position and heading. It reveals nearby tiles as you explore, saves what you uncovered alongside the current floor, and starts fresh when you descend.
+
+Adjust volume and mouse sensitivity under **Settings**. The master volume applies to the dungeon score and sound effects. Progress and settings are saved in LocalStorage.
 
 ## Dungeon debugging
 

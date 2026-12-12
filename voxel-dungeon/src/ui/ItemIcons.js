@@ -10,6 +10,7 @@ const patterns = {
   legs: ['.lllll.', '.lssss.', '.lssss.', '.ls.ss.', '.ls.ss.', '.ls.ss.', '.dd.dd.'],
   boots: ['.ww.ww.', '.ww.ww.', '.ww.ww.', '.wd.wd.', 'wwdwwd.', 'ddd.dd.', '.......'],
   charm: ['..www..', '.w...w.', '.w.g.w.', '..glg..', '..ggg..', '...g...', '.......'],
+  scrap: ['.......', '.lss...', '.ssd.l.', '..ddsl.', '...ssd.', '..sdd..', '.......'],
 };
 
 const colors = { g: '#d3a354', l: '#f4dac1', d: '#91614c', s: '#9babb9', w: '#895b43', v: '#75c6a0' };

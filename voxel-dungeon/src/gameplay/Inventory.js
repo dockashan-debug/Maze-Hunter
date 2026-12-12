@@ -26,6 +26,11 @@ export class Inventory {
     return this.slots[this.selected];
   }
 
+  potionSlot() {
+    if (items[this.active?.id]?.heal) return this.selected;
+    return this.slots.findIndex(stack => items[stack?.id]?.heal);
+  }
+
   get weapon() {
     return items[this.active?.id]?.swing ? this.active.id : this.gear.weapon?.id ?? 'fists';
   }
@@ -120,6 +125,22 @@ export class Inventory {
       return free >= 0 && this.move(from, free);
     }
     return this.move(from, item.slot);
+  }
+
+  salvage(slot) {
+    const stack = this.get(slot);
+    const quantity = items[stack?.id]?.armor ?? 0;
+    if (!quantity) return 0;
+
+    // Salvaging carried armor frees its slot. Equipped armor needs room in the pack.
+    const limit = items.ironScrap.stack;
+    const room = this.slots.reduce((total, current, index) => {
+      if (!current || index === slot && stack.quantity === 1) return total + limit;
+      return total + (current.id === 'ironScrap' ? limit - current.quantity : 0);
+    }, 0);
+    if (room < quantity) return 0;
+    this.remove(slot, 1);
+    return this.add('ironScrap', quantity);
   }
 
   snapshot() {
