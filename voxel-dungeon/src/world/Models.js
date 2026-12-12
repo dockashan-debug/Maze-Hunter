@@ -3,20 +3,23 @@ import { items, rarityColors } from '../gameplay/Items.js';
 import { buildWeapon, weaponMaterials } from './WeaponModels.js';
 
 const colors = {
-  wood: '#795139', woodDark: '#43291e', trim: '#aa7850', iron: '#39343a',
+  wood: '#915e3e', woodDark: '#573627', trim: '#aa7850',
   gold: '#ffba49', glass: '#7fd9a5', red: '#943a40', dark: '#241e24',
-  slate: '#746b7a', ember: '#ff8c53',
+  slate: '#8b889d', armor: '#84869a', fissure: '#3b4644', ember: '#ff9c59',
 };
 
 export class Models {
   constructor(renderer) {
     this.renderer = renderer;
+    const textures = { wood: renderer.woodPattern, woodDark: renderer.woodPattern, armor: renderer.iron.map };
     this.materials = Object.fromEntries(Object.entries(colors).map(([name, color]) => [
       name, name === 'ember' ? new THREE.MeshBasicMaterial({ color }) :
-        new THREE.MeshLambertMaterial({ color, emissive: ['gold', 'glass'].includes(name) ? color : '#000000',
+        new THREE.MeshLambertMaterial({ color, map: textures[name] ?? null,
+          emissive: ['gold', 'glass'].includes(name) ? color : name === 'armor' ? '#252634' : '#000000',
           emissiveIntensity: 0.24 }),
     ]));
     this.materials.moss = renderer.moss;
+    this.materials.iron = renderer.iron;
     for (const [rarity, color] of Object.entries(rarityColors)) {
       this.materials[rarity] = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.12 });
     }
@@ -26,7 +29,8 @@ export class Models {
     canvas.width = canvas.height = 32;
     const ctx = canvas.getContext('2d');
     const shade = ctx.createRadialGradient(16, 16, 2, 16, 16, 16);
-    shade.addColorStop(0, '#0009');
+    shade.addColorStop(0, '#0c0810ae');
+    shade.addColorStop(0.48, '#0c08105f');
     shade.addColorStop(1, '#0000');
     ctx.fillStyle = shade;
     ctx.fillRect(0, 0, 32, 32);
@@ -36,6 +40,17 @@ export class Models {
     });
     this.shadowGeometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     this.shadowTransform = new THREE.Object3D();
+  }
+
+  dispose() {
+    for (const [name, material] of Object.entries(this.materials)) {
+      if (name !== 'moss' && name !== 'iron') material.dispose();
+    }
+    for (const material of Object.values(this.weaponMaterials)) material.dispose();
+    this.hitMaterial.dispose();
+    this.shadowGeometry.dispose();
+    this.shadowMaterial.map.dispose();
+    this.shadowMaterial.dispose();
   }
 
   build(scene, world, items, enemies) {
@@ -49,8 +64,8 @@ export class Models {
         case 'secret':
           this.block(group, 'moss', 0, 1.3, 0, 0.975, 2.59, 0.975);
           for (const side of [-1, 1]) {
-            this.block(group, 'slate', 0.22, 1.18, side * 0.493, 0.16, 0.052, 0.018);
-            this.block(group, 'slate', 0.26, 1.24, side * 0.493, 0.048, 0.15, 0.018);
+            this.block(group, 'fissure', 0.22, 1.18, side * 0.493, 0.16, 0.038, 0.018);
+            this.block(group, 'fissure', 0.26, 1.24, side * 0.493, 0.034, 0.15, 0.018);
           }
           break;
         case 'door':
@@ -102,17 +117,17 @@ export class Models {
     const enemyModels = enemies.map(enemy => {
       const group = this.group(scene, world, enemy);
       this.block(group, 'slate', 0, 0.67, 0, 0.44, 0.55, 0.31);
-      this.block(group, 'iron', 0, 1.11, 0, 0.39, 0.36, 0.34);
+      this.block(group, 'armor', 0, 1.11, 0, 0.39, 0.36, 0.34);
       for (const side of [-1, 1]) {
-        this.block(group, 'iron', side * 0.33, 0.67, 0, 0.19, 0.48, 0.25);
+        this.block(group, 'armor', side * 0.33, 0.67, 0, 0.19, 0.48, 0.25);
         this.block(group, 'slate', side * 0.135, 0.235, 0, 0.19, 0.43, 0.21);
         this.block(group, 'ember', side * 0.095, 1.14, 0.18, 0.07, 0.058, 0.04);
       }
       if (enemy.guardian) {
         group.scale.setScalar(1.2);
         this.block(group, 'gold', 0, 0.87, 0.174, 0.18, 0.14, 0.04);
-        this.block(group, 'iron', -0.19, 1.31, 0, 0.09, 0.2, 0.13);
-        this.block(group, 'iron', 0.19, 1.31, 0, 0.09, 0.2, 0.13);
+        this.block(group, 'armor', -0.19, 1.31, 0, 0.09, 0.2, 0.13);
+        this.block(group, 'armor', 0.19, 1.31, 0, 0.09, 0.2, 0.13);
       }
       for (const part of group.children) part.userData.normal = part.material;
       return group;

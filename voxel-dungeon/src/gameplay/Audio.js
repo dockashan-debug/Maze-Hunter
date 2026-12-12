@@ -18,17 +18,19 @@ const effects = {
   hurt: [[98, 0.26, 'sawtooth', 0.12], [180, 0.21, 'noise', 0.2]],
 };
 const hazardCues = new Set(['plate', 'warning', 'fall']);
+const ambienceInterval = 1 / 30;
 export const warningCueDuration = Math.max(...effects.warning.map(([, duration, , , delay = 0]) => duration + delay));
 
 export class DungeonAudio {
   hazardSources = new Set();
+  ambienceGain = 0;
 
   constructor(onFailure) {
     this.onFailure = onFailure;
   }
 
   unlock() {
-    if (this.initializationFailed || this.resuming) return;
+    if (this.disposed || this.initializationFailed || this.resuming) return;
     if (!this.context) {
       let context;
       try {
@@ -50,7 +52,7 @@ export class DungeonAudio {
         ambience.gain.value = 0;
         source.connect(filter).connect(ambience).connect(master);
         source.start();
-        Object.assign(this, { context, master, noise, ambience });
+        Object.assign(this, { context, master, noise, ambience, ambientSource: source });
       } catch (error) {
         this.initializationFailed = true;
         if (context) Promise.resolve().then(() => context.close()).catch(() => {});
@@ -71,10 +73,10 @@ export class DungeonAudio {
   async resume() {
     try {
       await this.context.resume();
-      if (this.resumeFailed) this.onFailure(null);
+      if (!this.disposed && this.resumeFailed) this.onFailure(null);
       this.resumeFailed = false;
     } catch (error) {
-      if (!this.resumeFailed) this.onFailure(new RuntimeFailure('audio-resume', error));
+      if (!this.disposed && !this.resumeFailed) this.onFailure(new RuntimeFailure('audio-resume', error));
       this.resumeFailed = true;
     } finally {
       this.resuming = null;
@@ -82,14 +84,24 @@ export class DungeonAudio {
   }
 
   setVolume(volume) {
+    if (this.volume === volume) return;
     this.volume = volume;
     if (this.master) this.master.gain.setTargetAtTime(volume, this.context.currentTime, 0.04);
   }
 
+  get ready() {
+    return this.context?.state === 'running';
+  }
+
   torch(distance, time) {
-    if (this.context?.state !== 'running') return;
-    const gain = Math.max(0, 1 - distance / 6) * (0.065 + 0.021 * Math.sin(time * 21));
+    if (!this.context || this.context.state === 'closed' || (!this.ready && distance < 6)) return;
+    const gain = distance < 6 ? (1 - distance / 6) * (0.065 + 0.021 * Math.sin(time * 21)) : 0;
+    if (gain === this.ambienceGain) return;
+    // Update the quiet torch flutter at 30 Hz; fades to or from silence happen immediately.
+    if (gain && this.ambienceGain && time - this.ambienceTime < ambienceInterval - 1e-9) return;
     this.ambience.gain.setTargetAtTime(gain, this.context.currentTime, 0.08);
+    this.ambienceGain = gain;
+    this.ambienceTime = time;
   }
 
   effect(name) {
@@ -101,11 +113,11 @@ export class DungeonAudio {
       envelope.gain.exponentialRampToValueAtTime(volume, start + 0.015);
       envelope.gain.exponentialRampToValueAtTime(0.001, start + duration);
       envelope.connect(this.master);
-      let source;
+      let source, filter;
       if (type === 'noise') {
         source = this.context.createBufferSource();
         source.buffer = this.noise;
-        const filter = this.context.createBiquadFilter();
+        filter = this.context.createBiquadFilter();
         filter.type = 'lowpass';
         filter.frequency.value = frequency * 7;
         source.connect(filter).connect(envelope);
@@ -116,10 +128,13 @@ export class DungeonAudio {
         source.frequency.exponentialRampToValueAtTime(frequency * 0.68, start + duration);
         source.connect(envelope);
       }
-      if (hazardCues.has(name)) {
-        this.hazardSources.add(source);
-        source.onended = () => this.hazardSources.delete(source);
-      }
+      if (hazardCues.has(name)) this.hazardSources.add(source);
+      source.onended = () => {
+        this.hazardSources.delete(source);
+        source.disconnect();
+        filter?.disconnect();
+        envelope.disconnect();
+      };
       source.start(start);
       source.stop(start + duration);
     }
@@ -129,5 +144,23 @@ export class DungeonAudio {
   stopHazardCues() {
     for (const source of this.hazardSources) source.stop();
     this.hazardSources.clear();
+  }
+
+  async dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    const { context, ambientSource, master } = this;
+    this.context = this.ambientSource = this.master = this.ambience = this.noise = null;
+    this.stopHazardCues();
+    if (!context || context.state === 'closed') return;
+    ambientSource?.stop();
+    ambientSource?.disconnect();
+    master?.disconnect();
+    try {
+      await context.close();
+    } catch (error) {
+      // Closing can race with the browser tearing down the page.
+      if (context.state !== 'closed') console.warn(error);
+    }
   }
 }

@@ -9,3 +9,5 @@ try {
   document.querySelector('#menu-error').textContent = runtimeMessage(error);
   console.error(error);
 }
+
+if (import.meta.hot) import.meta.hot.dispose(() => game?.dispose());

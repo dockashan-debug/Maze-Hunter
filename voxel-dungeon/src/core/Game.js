@@ -12,6 +12,8 @@ import { DungeonMap } from '../ui/DungeonMap.js';
 import { HUD } from '../ui/HUD.js';
 import { InventoryView } from '../ui/InventoryView.js';
 import { Menu } from '../ui/Menu.js';
+import { nearbyTorches } from '../world/TorchLighting.js';
+import { FrameLoop } from './FrameLoop.js';
 import { Input } from './Input.js';
 import { Renderer } from './Renderer.js';
 import { RuntimeFailure, runtimeMessage } from './RuntimeFailure.js';
@@ -25,6 +27,21 @@ const saveMessages = {
 
 export class Game {
   constructor(canvas) {
+    this.events = new AbortController();
+    this.frames = new FrameLoop(timestamp => {
+      this.tick(timestamp);
+      return this.graphicsStatus === 'ready' && (this.state === 'playing' || this.hasAnimatedMenu());
+    });
+    try {
+      this.initialize(canvas);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  initialize(canvas) {
+    const { signal } = this.events;
     this.app = canvas.parentElement;
     this.descend = this.descend.bind(this);
     const options = new URLSearchParams(window.location.search);
@@ -36,6 +53,7 @@ export class Game {
     this.renderer = new Renderer(canvas, {
       onContextLost: () => this.graphicsLost(),
       onContextRestored: () => this.graphicsRestored(),
+      onResize: () => this.invalidateFrame(),
     });
     this.audio = new DungeonAudio(error => {
       if (error) console.warn(error);
@@ -64,7 +82,7 @@ export class Game {
       onScroll: direction => this.selectSlot(this.inventory.selected + direction),
       onUse: () => this.useItem(this.inventory.selected),
       onMap: () => this.map.toggle(),
-    });
+    }, signal);
     this.hud = new HUD();
     this.inventoryView = new InventoryView({
       close: () => this.closeInventory(),
@@ -73,7 +91,7 @@ export class Game {
       equip: slot => this.changeInventory(this.inventory.toggleEquip(slot)),
       use: slot => this.useItem(slot),
       drop: (slot, half) => this.dropItem(slot, half),
-    });
+    }, signal);
     this.menu = new Menu({
       start: () => this.requestNewRun('start'), continue: () => this.start('continue'),
       resume: () => this.start('resume'), restart: () => this.requestNewRun('restart'),
@@ -85,13 +103,36 @@ export class Game {
       this.settings[id] = value;
       this.audio.setVolume(this.settings.volume);
       if (!writeSettings(this.settings)) this.menu.error.textContent = 'Settings could not be saved in this browser.';
-    });
+    }, { signal, onPanelChange: () => this.invalidateFrame() });
     this.loadLevel({ seed: this.requestedSeed ?? 4242, level: 1 });
     this.show('menu');
-    window.addEventListener('pagehide', () => {
-      if (this.state === 'playing' || this.state === 'inventory') this.save();
-    });
-    requestAnimationFrame(this.frame);
+    window.addEventListener('pagehide', event => {
+      try {
+        if (this.state === 'playing' || this.state === 'inventory') this.save();
+      } finally {
+        if (!event.persisted) this.dispose();
+      }
+    }, { signal });
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.frames.dispose();
+    this.events.abort();
+    this.input?.release();
+    this.inventoryView?.dispose();
+    this.renderer?.dispose();
+    return this.audio?.dispose();
+  }
+
+  hasAnimatedMenu() {
+    return this.state === 'menu' && this.menu.panel?.hidden !== false;
+  }
+
+  invalidateFrame() {
+    this.redraw = true;
+    this.frames?.request();
   }
 
   newSeed() {
@@ -124,6 +165,7 @@ export class Game {
 
     this.renderer.commit(view);
     Object.assign(this, next);
+    this.invalidateFrame();
   }
 
   prepareLevel({ seed, level, coins = 0, keys = 0, bag, health = config.maxHealth, position, drops,
@@ -181,7 +223,7 @@ export class Game {
   }
 
   async start(mode, previous = null) {
-    if (this.starting || this.replacement || this.graphicsStatus === 'lost' || !this.renderer.available ||
+    if (this.disposed || this.starting || this.replacement || this.graphicsStatus === 'lost' || !this.renderer.available ||
       (mode === 'continue' && !this.savedRun) || (mode === 'resume' && !this.runActive)) return;
 
     this.starting = true;
@@ -189,6 +231,7 @@ export class Game {
       const capture = this.input.lock();
       this.audio.unlock();
       await capture;
+      if (this.disposed) return;
       if (this.graphicsStatus === 'lost' || !this.renderer.available) throw new RuntimeFailure('graphics-lost');
       if (!this.input.active) throw new RuntimeFailure('pointer-interrupted');
 
@@ -216,6 +259,7 @@ export class Game {
         this.save();
       }
     } catch (error) {
+      if (this.disposed) return;
       this.input.release();
       if (previous && this.state === 'confirm-replacement') this.show(previous.state, previous.message);
       if (!this.renderer.available || error.code === 'graphics-lost') {
@@ -244,6 +288,7 @@ export class Game {
       this.renderer.resize();
       this.renderer.draw(this.state === 'menu' ? this.menuCamera : this.player, this.lastTime ?? 0, null, this.hazards.time);
       if (!this.renderer.available) throw new RuntimeFailure('graphics-lost');
+      this.redraw = false;
     } catch (error) {
       throw error instanceof RuntimeFailure ? error : new RuntimeFailure('graphics-render', error);
     }
@@ -256,6 +301,7 @@ export class Game {
       this.graphicsStatus = 'ready';
       this.runtimeFeedback = this.state === 'paused' ? 'Graphics restored. Select Resume to continue.' : 'Graphics restored.';
       this.show(this.state, this.screenMessage);
+      if (this.hasAnimatedMenu()) this.frames?.request();
     } catch (error) {
       this.renderFailed(error);
     }
@@ -277,6 +323,7 @@ export class Game {
   }
 
   show(state, message) {
+    const changed = this.state !== state || this.menu.panel?.hidden === false;
     this.state = state;
     this.screenMessage = message;
     this.hud.root.hidden = state !== 'playing';
@@ -296,6 +343,7 @@ export class Game {
       resumeUnsaved: this.runActive && Boolean(this.checkpointFeedback),
     });
     if (state === 'playing') this.renderer.canvas?.focus({ preventScroll: true });
+    if (changed) this.invalidateFrame();
   }
 
   escape() {
@@ -442,6 +490,7 @@ export class Game {
     const point = dropPoint(this.world, this.player, this.player.yaw + Math.PI, 0.65);
     const dropped = this.inventory.remove(slot, half ? Math.ceil(stack.quantity / 2) : stack.quantity);
     this.loot.spawn(point, dropped, { blocked: true });
+    this.invalidateFrame();
     this.notify(`Dropped ${items[dropped.id].name}`);
     return this.changeInventory(true);
   }
@@ -506,8 +555,7 @@ export class Game {
     this.enemies.update(this.player, this.world, dt, this.damage, !this.hurtTimer);
     this.hazards.update(this.player, dt, this);
     this.app.classList.toggle('hurt', this.hurtTimer > 0.76);
-    const torchDistance = Math.min(...this.world.torches.map(torch => Math.hypot(torch.x - this.player.x, torch.z - this.player.z)));
-    this.audio.torch(torchDistance, time);
+    if (this.audio.ready) this.audio.torch(nearbyTorches(this.world, this.player.x, this.player.z).distance, time);
     this.hud.update({
       health: this.player.health, level: this.level, levels: config.levels, ...this.inventory,
       prompt: interactionPrompt(findInteraction(this.objects, this.player, this.world), this.inventory),
@@ -521,12 +569,8 @@ export class Game {
     if (this.saveTimer <= 0) this.save();
   }
 
-  frame = timestamp => {
-    this.tick(timestamp);
-    requestAnimationFrame(this.frame);
-  };
-
   tick(timestamp) {
+    if (this.disposed) return;
     const time = timestamp / 1000;
     const delta = Math.min(time - (this.lastTime ?? time), 0.075);
     this.lastTime = time;
@@ -549,12 +593,13 @@ export class Game {
         return;
       }
     }
-    if (this.state === 'playing' || time - (this.lastDraw ?? 0) >= 1 / 30) {
+    if (this.state === 'playing' || this.redraw || (this.hasAnimatedMenu() && time - (this.lastDraw ?? 0) >= 1 / 30)) {
       try {
         this.renderer.draw(this.state === 'menu' ? this.menuCamera : this.player, time,
           this.state === 'playing' ? this.combat : null, this.hazards.time);
         if (this.state === 'playing') this.hud.drawHits(time, (x, y, z) => this.renderer.project(x, y, z));
         this.lastDraw = time;
+        this.redraw = false;
       } catch (error) {
         this.renderFailed(error);
       }

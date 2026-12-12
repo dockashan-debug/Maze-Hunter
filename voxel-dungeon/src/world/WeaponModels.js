@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { items } from '../gameplay/Items.js';
 
 const palette = {
-  grip: '#4a2b20', leather: '#63392c', skin: '#bd805e', guard: '#b88445',
-  metal: '#8aabb2', edge: '#d1e0d9', dark: '#56646c', rune: '#eca96a',
+  grip: '#4a2b20', leather: '#63392c', skin: '#bd805e', guard: '#a87844',
+  metal: '#8297a7', edge: '#c1ccd1', dark: '#56646c', rune: '#eca96a',
 };
 
 export function weaponMaterials(shaded) {
@@ -28,7 +28,7 @@ export function buildWeapon(renderer, type, materials) {
   block('grip', 0, -0.035, 0, 0.075, 0.21, 0.075);
   block('dark', 0, -0.14, 0, 0.113, 0.058, 0.11);
   for (const y of [-0.085, -0.015, 0.045]) block('leather', 0, y, 0, 0.084, 0.026, 0.084);
-  block('guard', 0, 0.085, 0, knife ? 0.14 : heavy ? 0.29 : 0.24, 0.055, 0.075);
+  block('guard', 0, 0.085, 0, knife ? 0.14 : heavy ? 0.29 : 0.24, 0.055, 0.092);
   block('metal', 0, 0.11 + length / 2, 0, width, length, 0.044);
   block('edge', -width * 0.41, 0.12 + length / 2, 0, width * 0.22, length, 0.051);
   block('edge', width * 0.39, 0.11 + length * 0.46, 0, width * 0.24, length * 0.92, 0.051);
@@ -43,13 +43,17 @@ export class ViewWeapon {
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.02, 6);
     this.mount = new THREE.Group();
     this.scene.add(this.mount);
-    const materials = weaponMaterials(false);
+    const materials = this.materials = weaponMaterials(false);
     this.weapons = new Map(Object.entries(items).filter(([, item]) => item.swing).map(([type]) => {
       const model = buildWeapon(renderer, type, materials);
       if (type !== 'fists') renderer.block(model, materials.skin, 0, -0.08, -0.012, 0.115, 0.123, 0.12);
       this.mount.add(model);
       return [type, model];
     }));
+  }
+
+  dispose() {
+    for (const material of Object.values(this.materials)) material.dispose();
   }
 
   draw(renderer, player, combat, aspect) {

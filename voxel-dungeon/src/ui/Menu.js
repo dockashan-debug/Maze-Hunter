@@ -15,9 +15,11 @@ export class Menu {
     'cancel-replacement', 'confirm-replacement']
     .map(id => [id, document.getElementById(id)]));
 
-  constructor(actions, settings, updateSettings) {
+  constructor(actions, settings, updateSettings, { signal, onPanelChange } = {}) {
+    this.onPanelChange = onPanelChange;
+    const options = { signal };
     for (const [id, action] of Object.entries(actions)) {
-      this.buttons[id].addEventListener('click', action);
+      this.buttons[id].addEventListener('click', action, options);
     }
     for (const [id, input] of Object.entries(this.settingsInputs)) {
       const output = document.getElementById(`${id}-value`);
@@ -27,18 +29,20 @@ export class Menu {
       input.addEventListener('input', () => {
         setLabel();
         updateSettings(id, Number(input.value));
-      });
+      }, options);
     }
     document.querySelector('#settings-back').addEventListener('click', () => {
       this.show(this.previous, '', this.checkpoint);
       this.buttons.settings.focus();
-    });
+      this.onPanelChange?.();
+    }, options);
   }
 
   openSettings(state) {
     this.previous = state;
     this.show('settings', '', this.checkpoint);
     this.settingsInputs.volume.focus();
+    this.onPanelChange?.();
   }
 
   show(state, message = '', checkpoint = {}) {

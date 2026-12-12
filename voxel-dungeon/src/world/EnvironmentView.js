@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { hazardTip } from '../gameplay/Hazards.js';
-import { seededRandom } from './Materials.js';
+import { seededRandom, stoneTexture } from './Materials.js';
 
 function lavaTexture() {
   const canvas = document.createElement('canvas');
@@ -42,19 +42,27 @@ export class EnvironmentView {
         vEmissiveMapUv = (emissiveMapTransform * vec3(lavaUV, 1.0)).xy;
       `);
     };
-    this.relief = new THREE.MeshLambertMaterial({ color: '#918075' });
+    this.relief = new THREE.MeshLambertMaterial({ color: '#b2a595', map: renderer.stone.map });
+    this.carvedPattern = stoneTexture('carved');
     this.plateMaterial = new THREE.MeshLambertMaterial({ color: '#6e5747' });
     this.spikeMaterial = new THREE.MeshLambertMaterial({ color: '#8b898f' });
     this.warning = new THREE.MeshBasicMaterial({ color: '#f9a443' });
     this.danger = new THREE.MeshBasicMaterial({ color: '#e65839' });
     this.ember = new THREE.MeshBasicMaterial({ color: '#ff924c' });
     this.floorTint = new Map(Object.entries({
-      carved: new THREE.MeshLambertMaterial({ map: renderer.stone.map, color: '#acaac0' }),
-      bridge: new THREE.MeshLambertMaterial({ map: renderer.stone.map, color: '#aaa1a0' }),
-      vault: new THREE.MeshLambertMaterial({ map: renderer.stone.map, color: '#d0a46a' }),
-      weathered: new THREE.MeshLambertMaterial({ map: renderer.moss.map, color: '#b2afaa' }),
+      carved: new THREE.MeshLambertMaterial({ map: this.carvedPattern, color: '#bac2bc' }),
+      bridge: new THREE.MeshLambertMaterial({ map: renderer.floor.map, color: '#c2b39e' }),
+      vault: new THREE.MeshLambertMaterial({ map: this.carvedPattern, color: '#ccb084' }),
+      weathered: new THREE.MeshLambertMaterial({ map: renderer.floor.map, color: '#a8a49a' }),
     }));
     this.particleTransform = new THREE.Object3D();
+  }
+
+  dispose() {
+    this.lava.map.dispose();
+    this.carvedPattern.dispose();
+    for (const material of [this.lava, this.relief, this.plateMaterial, this.spikeMaterial,
+      this.warning, this.danger, this.ember, ...this.floorTint.values()]) material.dispose();
   }
 
   build(scene, world, devices) {
@@ -89,7 +97,15 @@ export class EnvironmentView {
 
     const lavaBlocks = (world.lava ?? []).map(({ x, z }) => [x, -0.18, z, 1, 0.10, 1, 1]);
     renderer.batch(scene, null, lavaBlocks, this.lava);
-    renderer.batch(scene, world.torches, (world.props ?? []).map(({ x, y, z, w, h, d }) => [x, y, z, w, h, d, 1]), this.relief);
+    const stonework = [];
+    for (const { x, y, z, w, h, d } of world.props ?? []) {
+      stonework.push([x, y, z, w, h, d, 1]);
+      // Crown existing wall reliefs with a shallow lintel using the same batch.
+      if (y === 1 && Math.min(w, d) <= 0.12) {
+        stonework.push([x, y + h * 0.46, z, w * 1.12, 0.07, d * 1.12, 1.2]);
+      }
+    }
+    renderer.batch(scene, world.torches, stonework, this.relief);
     const lavaLight = new THREE.PointLight('#ff5c23', 0, 7, 1.5);
     scene.add(lavaLight);
 

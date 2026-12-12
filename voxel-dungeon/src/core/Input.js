@@ -9,8 +9,9 @@ export class Input {
   jumpRequested = false;
   captureRequested = false;
 
-  constructor(canvas, actions) {
+  constructor(canvas, actions, signal) {
     this.canvas = canvas;
+    const options = { signal };
     document.addEventListener('keydown', event => {
       if (event.defaultPrevented) return;
       if (event.code === 'Escape') {
@@ -39,26 +40,26 @@ export class Input {
       if (event.repeat) return;
       if (number) actions.onSelect?.(Number(number[1]) - 1);
       else action();
-    });
-    document.addEventListener('keyup', event => this.keys.delete(event.code));
+    }, options);
+    document.addEventListener('keyup', event => this.keys.delete(event.code), options);
     document.addEventListener('mousemove', event => {
       if (!this.locked || !this.captureRequested) return;
       this.mouseX += event.movementX || 0;
       this.mouseY += event.movementY || 0;
-    });
+    }, options);
     document.addEventListener('mousedown', event => {
       if (this.locked && this.captureRequested && event.button === 0) {
         event.preventDefault();
         actions.onAttack?.();
       }
-    });
+    }, options);
     document.addEventListener('wheel', event => {
       if (!this.locked || !this.captureRequested || !event.deltaY) return;
       event.preventDefault();
       if (performance.now() < (this.nextScroll ?? 0)) return;
       this.nextScroll = performance.now() + 75;
       actions.onScroll?.(Math.sign(event.deltaY));
-    }, { passive: false });
+    }, { passive: false, signal });
     document.addEventListener('pointerlockchange', () => {
       if (this.locked) {
         if (this.captureRequested) this.pendingLock?.finish();
@@ -67,19 +68,19 @@ export class Input {
       }
       this.release();
       actions.onUnlock();
-    });
+    }, options);
     document.addEventListener('pointerlockerror', event => {
       this.pendingLock?.finish(new RuntimeFailure('pointer-lock', event));
-    });
+    }, options);
     const interrupt = () => {
       this.release();
       actions.onUnlock();
     };
-    window.addEventListener('blur', interrupt);
-    window.addEventListener('focus', () => this.clear());
+    window.addEventListener('blur', interrupt, options);
+    window.addEventListener('focus', () => this.clear(), options);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) interrupt();
-    });
+    }, options);
   }
 
   get locked() {

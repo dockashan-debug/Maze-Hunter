@@ -27,7 +27,8 @@ export class InventoryView {
     action, document.querySelector(`#item-${action}`),
   ]));
 
-  constructor(actions) {
+  constructor(actions, signal) {
+    const options = { signal };
     this.actions = actions;
     this.hudButtons = this.build(this.playBar, slots.slice(0, hotbarSize), true);
     this.buttons = [
@@ -35,9 +36,9 @@ export class InventoryView {
       ...this.build(document.querySelector('#pack-grid'), slots.slice(hotbarSize)),
       ...this.build(document.querySelector('#inventory-hotbar'), slots.slice(0, hotbarSize)),
     ];
-    this.closeButton.addEventListener('click', actions.close);
+    this.closeButton.addEventListener('click', actions.close, options);
     for (const [action, button] of Object.entries(this.actionButtons)) {
-      button.addEventListener('click', () => this.doAction(action));
+      button.addEventListener('click', () => this.doAction(action), options);
     }
     this.root.addEventListener('click', event => {
       const button = event.target.closest('[data-slot]');
@@ -48,7 +49,7 @@ export class InventoryView {
         else this.setStatus('This slot cannot accept that item.');
       } else this.select(slot);
       this.render();
-    });
+    }, options);
     this.root.addEventListener('contextmenu', event => {
       const button = event.target.closest('[data-slot]');
       if (!button) return;
@@ -56,7 +57,7 @@ export class InventoryView {
       this.select(slotFrom(button));
       if (availableActions(this.inventory.get(this.selection)).split) this.doAction('split');
       else this.render();
-    });
+    }, options);
     this.root.addEventListener('dragstart', event => {
       const button = event.target.closest('[data-slot]');
       if (!button || !this.inventory.get(slotFrom(button))) {
@@ -66,10 +67,10 @@ export class InventoryView {
       this.dragged = slotFrom(button);
       event.dataTransfer.setData('text/plain', button.getAttribute('aria-label'));
       event.dataTransfer.effectAllowed = 'move';
-    });
+    }, options);
     this.root.addEventListener('dragover', event => {
       if (this.dragged !== undefined && event.target.closest('[data-slot]')) event.preventDefault();
-    });
+    }, options);
     this.root.addEventListener('drop', event => {
       const target = event.target.closest('[data-slot]');
       if (!target || this.dragged === undefined) return;
@@ -79,29 +80,34 @@ export class InventoryView {
       else this.setStatus('This slot cannot accept that item.');
       this.dragged = undefined;
       this.render();
-    });
-    this.root.addEventListener('dragend', () => { this.dragged = undefined; });
+    }, options);
+    this.root.addEventListener('dragend', () => { this.dragged = undefined; }, options);
     this.root.addEventListener('pointerover', event => {
       if (event.pointerType === 'touch') return;
       const button = event.target.closest('[data-slot]');
       this.hovered = button ? slotFrom(button) : undefined;
       this.renderPreview();
-    });
+    }, options);
     this.root.addEventListener('pointerout', event => {
       if (!event.relatedTarget?.closest?.('[data-slot]')) {
         this.hovered = undefined;
         this.renderPreview();
       }
-    });
+    }, options);
     this.root.addEventListener('focusin', event => {
       const button = event.target.closest('[data-slot]');
       if (button) this.setTabStop(button);
-    });
-    this.root.addEventListener('keydown', event => this.onKeyDown(event));
+    }, options);
+    this.root.addEventListener('keydown', event => this.onKeyDown(event), options);
     this.root.addEventListener('cancel', event => {
       event.preventDefault();
       this.actions.escape();
-    });
+    }, options);
+  }
+
+  dispose() {
+    if (this.root.open) this.root.close();
+    for (const button of [...this.buttons, ...this.hudButtons]) button.remove();
   }
 
   build(root, addresses, readOnly = false) {
