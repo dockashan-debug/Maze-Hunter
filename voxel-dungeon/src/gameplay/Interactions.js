@@ -66,37 +66,37 @@ export function activate(object, { world, inventory, audio, descend, notify, ope
   switch (object.type) {
     case 'portal':
       if (world.isSolid(world.door.x, world.door.z)) {
-        notify('The gate is still locked.');
+        notify('The gate is still locked.', undefined, 'warning');
         return false;
       }
       descend();
       return false;
     case 'door':
       if (!inventory.useKey()) {
-        notify('Find the iron key.');
+        notify('Find the iron key.', undefined, 'warning');
         return false;
       }
       world.open(object);
       audio.effect('door');
-      notify('Gate unlocked');
+      notify('Gate unlocked', undefined, 'success');
       break;
     case 'secret':
       world.open(object);
       audio.effect('door');
-      notify('Concealed passage opened');
+      notify('Concealed passage opened', undefined, 'success');
       break;
     case 'key':
       inventory.keys = 1;
       object.pickedAt = performance.now() / 1000;
       audio.effect('coin');
-      notify('Iron key found');
+      notify('Iron key found', undefined, 'success');
       break;
     case 'chest':
       openChest(object);
       break;
     case 'trap':
       audio.effect('door');
-      notify('Trap disarmed');
+      notify('Trap disarmed', undefined, 'success');
       break;
   }
 

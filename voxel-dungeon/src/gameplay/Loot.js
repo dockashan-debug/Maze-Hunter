@@ -105,7 +105,7 @@ export class GroundLoot {
         object.visualPickedAt = visualTime;
         this.onCollect?.(object);
         audio.effect('coin');
-        notify('Iron key found');
+        notify('Iron key found', undefined, 'success');
         changed = true;
         continue;
       }
@@ -113,7 +113,7 @@ export class GroundLoot {
       const quantity = object.quantity ?? 1;
       const count = inventory.add(id, quantity);
       if (!count) {
-        if (!object.warned) notify('Inventory full. Loot remains on the ground.');
+        if (!object.warned) notify('Inventory full. Loot remains on the ground.', undefined, 'warning');
         object.warned = true;
         continue;
       }
@@ -125,7 +125,7 @@ export class GroundLoot {
       this.onCollect?.(object);
       audio.effect(id === 'coin' ? 'coin' : 'pickup');
       notify(id === 'coin' ? `+${count} ${count === 1 ? 'coin' : 'coins'}` :
-        `${items[id].name}${count > 1 ? ` ×${count}` : ''} collected`);
+        `${items[id].name}${count > 1 ? ` ×${count}` : ''} collected`, undefined, 'success');
       changed = true;
     }
     return changed;

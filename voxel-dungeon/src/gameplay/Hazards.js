@@ -34,7 +34,7 @@ export class Hazards {
 
   warn(cue, showNotice, message, duration, { notify, audio }) {
     if (!cue.notified && showNotice) {
-      notify(message, duration);
+      notify(message, duration, 'warning');
       cue.notified = true;
     }
     if (!cue.heard && this.time >= this.warningReady && audio.effect('warning') !== false) {
@@ -68,7 +68,7 @@ export class Hazards {
             const { warning, active, recovery } = profiles[kind];
             return delay + warning + active + recovery;
           }));
-          notify('Pressure plate triggered.');
+          notify('Pressure plate triggered.', undefined, 'warning');
           audio.effect('plate');
         }
       }

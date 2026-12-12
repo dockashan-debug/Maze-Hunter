@@ -9,10 +9,15 @@ export class HUD {
   coins = document.querySelector('#coins');
   keys = document.querySelector('#keys');
   prompt = document.querySelector('#prompt');
-  message = document.querySelector('#message');
+  error = document.querySelector('#hud-error');
+  notices = document.querySelector('#hud-notices');
+  guardian = document.querySelector('#guardian');
+  guardianHealth = document.querySelector('#guardian-health');
+  guardianValue = document.querySelector('#guardian-value');
   crosshair = document.querySelector('.crosshair');
   damageLayer = document.querySelector('#damage-numbers');
   hits = [];
+  noticeRows = new Map();
 
   hit(enemy, damage, time, y) {
     const label = document.createElement('span');
@@ -64,15 +69,53 @@ export class HUD {
     this.damageLayer.replaceChildren();
   }
 
-  update({ health, level, levels, coins = 0, keys = 0, prompt = '', message = '' }) {
-    this.health.value = health;
+  update({ health, level, levels, coins = 0, keys = 0, prompt = '', notices, error = '',
+    guardianHealth = 0, guardianMaxHealth }) {
+    if (this.health.value !== health) this.health.value = health;
     this.setText(this.healthValue, health);
     this.setText(this.level, `Depth ${level} / ${levels}`);
     this.setText(this.coins, coins);
     this.setText(this.keys, keys);
-    this.prompt.hidden = !prompt;
+    if (this.prompt.hidden !== !prompt) this.prompt.hidden = !prompt;
     this.setText(this.prompt.lastElementChild, prompt);
-    this.setText(this.message, message);
+    if (this.guardian.hidden !== !guardianHealth) this.guardian.hidden = !guardianHealth;
+    if (guardianHealth) {
+      if (this.guardianHealth.max !== guardianMaxHealth) this.guardianHealth.max = guardianMaxHealth;
+      if (this.guardianHealth.value !== guardianHealth) this.guardianHealth.value = guardianHealth;
+      this.setText(this.guardianValue, guardianHealth);
+    }
+    if (this.error.hidden !== !error) this.error.hidden = !error;
+    this.setText(this.error, error);
+    this.updateNotices(notices);
+  }
+
+  updateNotices(notices) {
+    if (this.currentNotices === notices) return;
+    this.currentNotices = notices;
+    for (const [text, row] of this.noticeRows) {
+      if (notices.some(notice => notice.text === text)) continue;
+      row.remove();
+      this.noticeRows.delete(text);
+    }
+    for (const { text, kind } of notices) {
+      const existing = this.noticeRows.get(text);
+      if (existing) {
+        existing.dataset.kind = kind;
+        continue;
+      }
+      const row = document.createElement('p');
+      row.className = 'notice';
+      row.dataset.kind = kind;
+      row.textContent = text;
+      this.noticeRows.set(text, row);
+      this.notices.append(row);
+    }
+  }
+
+  clearNotices() {
+    this.notices.replaceChildren();
+    this.noticeRows.clear();
+    this.currentNotices = undefined;
   }
 
   setText(element, value) {

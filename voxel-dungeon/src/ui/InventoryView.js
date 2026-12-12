@@ -23,6 +23,7 @@ export class InventoryView {
   availability = document.querySelector('#item-availability');
   status = document.querySelector('#inventory-status');
   closeButton = document.querySelector('#inventory-close');
+  heldItem = document.querySelector('#held-item');
   actionButtons = Object.fromEntries(['use', 'equip', 'drop', 'split', 'move'].map(action => [
     action, document.querySelector(`#item-${action}`),
   ]));
@@ -225,9 +226,8 @@ export class InventoryView {
   updateHotbar(inventory) {
     this.inventory = inventory;
     for (const button of this.hudButtons) this.paint(button, true);
-    const held = document.querySelector('#held-item');
     const name = items[inventory.weapon].name;
-    if (held.textContent !== name) held.textContent = name;
+    if (this.heldItem.textContent !== name) this.heldItem.textContent = name;
   }
 
   render() {
@@ -262,6 +262,7 @@ export class InventoryView {
     const display = `${stack?.id}:${stack?.quantity}:${active}:${selected}`;
     if (button.dataset.display === display) return;
     button.dataset.display = display;
+    button.dataset.filled = String(Boolean(item));
     button.classList.toggle('active', active);
     button.classList.toggle('selected', selected);
     button.style.setProperty('--item-rarity', item ? rarityColors[item.rarity] : '');
@@ -280,7 +281,7 @@ export class InventoryView {
   describeSelection() {
     const stack = this.inventory.get(this.selection);
     const item = items[stack?.id];
-    const [, title, rarity, description, stats] = this.details.children;
+    const [, title, rarity, description, stats, icon] = this.details.children;
     title.textContent = item?.name ?? 'Empty slot';
     rarity.textContent = item?.rarity ?? '';
     rarity.style.color = item ? rarityColors[item.rarity] : '';
@@ -289,11 +290,16 @@ export class InventoryView {
       item.damage && `${item.damage} damage · ${item.range.toFixed(1)} m reach · ${item.cooldown.toFixed(2)} s recovery`,
       item.armor && `+${item.armor} armor`, item.heal && `+${item.heal} health`, item.bonus && `+${item.bonus} attack`,
     ].filter(Boolean).join(' · ') : '';
+    if (icon) {
+      icon.hidden = !item;
+      if (item) icon.src = iconFor(item.icon);
+    }
   }
 
   renderPreview() {
     const stack = this.hovered === this.selection ? null : this.inventory.get(this.hovered);
     const item = items[stack?.id];
-    this.preview.textContent = item ? `Preview · ${item.name} · ${item.description}` : '';
+    const description = item ? `Preview · ${item.name} · ${item.description}` : '';
+    if (this.preview.textContent !== description) this.preview.textContent = description;
   }
 }

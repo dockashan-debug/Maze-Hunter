@@ -102,6 +102,31 @@ function prepareSpike(game) {
   return spike;
 }
 
+test('inventory opened from pause leaves simulation stopped and restores the opener', async t => {
+  const game = makeGame(t);
+  const focus = t.mock.fn();
+  game.menu.buttons = { 'pause-inventory': { focus } };
+  const save = t.mock.method(game, 'save');
+  const lock = t.mock.method(game.input, 'lock');
+  const time = game.effects.time;
+
+  game.openInventory();
+  game.tick(1000);
+  assert.equal(game.state, 'inventory');
+  assert.equal(game.input.active, false);
+  assert.equal(game.effects.time, time);
+  await game.closeInventory();
+  assert.equal(game.state, 'paused');
+  assert.equal(lock.mock.callCount(), 0);
+  assert.equal(save.mock.callCount(), 0);
+  assert.equal(focus.mock.callCount(), 1);
+
+  game.openInventory();
+  game.escape();
+  assert.equal(game.state, 'paused');
+  assert.equal(focus.mock.callCount(), 2);
+});
+
 test('pause and inventory freeze a warning and resume without replaying its cue', async t => {
   const game = makeGame(t);
   const spike = prepareSpike(game);

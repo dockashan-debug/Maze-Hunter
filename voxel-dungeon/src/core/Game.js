@@ -95,6 +95,7 @@ export class Game {
     this.menu = new Menu({
       start: () => this.requestNewRun('start'), continue: () => this.start('continue'),
       resume: () => this.start('resume'), restart: () => this.requestNewRun('restart'),
+      'pause-inventory': () => this.openInventory(),
       'cancel-replacement': () => this.cancelReplacement(),
       'confirm-replacement': event => this.confirmReplacement(event),
       settings: () => this.menu.openSettings(this.state),
@@ -103,7 +104,7 @@ export class Game {
       this.settings[id] = value;
       this.audio.setVolume(this.settings.volume);
       if (!writeSettings(this.settings)) this.menu.error.textContent = 'Settings could not be saved in this browser.';
-    }, { signal, onPanelChange: () => this.invalidateFrame() });
+    }, { signal, onPanelChange: () => this.invalidateFrame(), motionPreference: this.renderer.motionPreference });
     this.loadLevel({ seed: this.requestedSeed ?? 4242, level: 1 });
     this.show('menu');
     window.addEventListener('pagehide', event => {
@@ -122,6 +123,7 @@ export class Game {
     this.events.abort();
     this.input?.release();
     this.inventoryView?.dispose();
+    this.hud?.clearNotices();
     this.renderer?.dispose();
     return this.audio?.dispose();
   }
@@ -178,12 +180,14 @@ export class Game {
     combat.equip(inventory.weapon);
     const loot = new GroundLoot(objects, world, drops, object => this.presentPickup(object));
     const hazards = new Hazards(world, objects);
+    const guardian = enemies.active.find(enemy => enemy.guardian);
+    const guardianMaxHealth = guardian?.health;
     const firstTorch = world.torches[0];
     const menuCamera = {
       x: world.start.x + 0.6, z: world.start.z + 0.59, height: -0.09, pitch: 0.035,
     };
     menuCamera.yaw = Math.atan2(menuCamera.x - firstTorch.x, menuCamera.z - firstTorch.z) + 0.34;
-    return { seed, level, generation, inventory, world, objects, enemies, player, combat, loot, hazards,
+    return { seed, level, generation, inventory, world, objects, enemies, player, combat, loot, hazards, guardian, guardianMaxHealth,
       effects: new VisualEffects(), menuCamera, saveTimer: 0, accumulator: 0, hurtTimer: position ? 1 : 0, notices: [] };
   }
 
@@ -327,6 +331,7 @@ export class Game {
   show(state, message) {
     const changed = this.state !== state || this.menu.panel?.hidden === false;
     this.state = state;
+    if (state !== 'inventory') this.inventoryFromPause = false;
     this.screenMessage = message;
     this.hud.root.hidden = state !== 'playing';
     if (state !== 'playing') {
@@ -351,7 +356,7 @@ export class Game {
     if (this.state === 'confirm-replacement') {
       this.cancelReplacement();
     } else if (this.state === 'inventory') {
-      this.show('paused');
+      this.returnToPause();
     } else if (!this.menu.panel.hidden) {
       document.querySelector('#settings-back').click();
     } else this.pause();
@@ -404,9 +409,9 @@ export class Game {
     this.show(state, message);
   }
 
-  notify = (text, duration = 2.6) => {
+  notify = (text, duration = 2.6, kind = 'info') => {
     const expiresAt = performance.now() / 1000 + duration;
-    this.notices = [...this.notices.filter(notice => notice.text !== text), { text, expiresAt }].slice(-4);
+    this.notices = [...this.notices.filter(notice => notice.text !== text), { text, expiresAt, kind }].slice(-4);
   };
 
   damage = (amount, message) => {
@@ -415,13 +420,13 @@ export class Game {
     this.player.health = Math.max(0, this.player.health - Math.max(1, amount - this.inventory.armor));
     this.effects.damage();
     this.audio.effect('hurt');
-    this.notify(message);
+    this.notify(message, undefined, 'danger');
     if (this.player.health) this.save();
   };
 
   descend() {
     if (this.enemies.active.some(enemy => enemy.guardian && enemy.health)) {
-      this.notify('Defeat the vault guardian to open the portal.');
+      this.notify('Defeat the vault guardian to open the portal.', undefined, 'warning');
       return;
     }
     const { coins, bag } = this.inventory.snapshot();
@@ -436,7 +441,7 @@ export class Game {
       this.loadLevel({ seed, level: this.level + 1, coins, bag, health: this.player.health });
     } catch (error) {
       if (!this.renderer.available || error.code === 'graphics-lost') this.graphicsLost();
-      else this.notify(runtimeMessage(error), 4);
+      else this.notify(runtimeMessage(error), 4, 'error');
       console.warn(error);
       return;
     }
@@ -446,19 +451,29 @@ export class Game {
     };
     this.presentReward('portal', arrival, 1);
     this.audio.effect('portal');
-    this.notify(`Depth ${this.level}`);
+    this.notify(`Depth ${this.level}`, undefined, 'portal');
     this.save();
   }
 
   openInventory() {
-    if (this.state !== 'playing') return;
-    this.save();
+    const fromPause = this.state === 'paused' && this.graphicsStatus !== 'lost';
+    if (!fromPause && this.state !== 'playing') return;
+    if (!fromPause) this.save();
+    this.inventoryFromPause = fromPause;
     this.audio.effect('select');
     this.show('inventory');
   }
 
   closeInventory() {
-    if (this.state === 'inventory') this.start('resume');
+    if (this.state !== 'inventory') return;
+    if (this.inventoryFromPause) this.returnToPause();
+    else this.start('resume');
+  }
+
+  returnToPause() {
+    const fromPause = this.inventoryFromPause;
+    this.show('paused');
+    if (fromPause) this.menu.buttons['pause-inventory'].focus();
   }
 
   selectSlot(index) {
@@ -490,7 +505,7 @@ export class Game {
     this.player.health = Math.min(config.maxHealth, this.player.health + amount);
     this.effects.reward('pickup');
     this.audio.effect('pickup');
-    this.notify('Health restored');
+    this.notify('Health restored', undefined, 'success');
     return this.changeInventory(true);
   }
 
@@ -511,7 +526,7 @@ export class Game {
     const found = this.loot.open(this.seed, chest, this.player, this.effects.time);
     this.presentReward('chest', chest, 0.48);
     this.audio.effect('chest');
-    this.notify(`Chest loot: ${found}`, 4);
+    this.notify(`Chest loot: ${found}`, 4, 'success');
   };
 
   presentReward(kind, point, height) {
@@ -564,7 +579,7 @@ export class Game {
     this.hud.hit(hit, result.damage, time, y + 0.37);
     if (!result.hit.health) {
       hit.defeatedAt = time;
-      this.notify(result.hit.guardian ? 'Vault guardian defeated' : 'Sentinel defeated');
+      this.notify(result.hit.guardian ? 'Vault guardian defeated' : 'Sentinel defeated', undefined, 'success');
       this.save();
     }
   }
@@ -589,14 +604,20 @@ export class Game {
     }
 
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
-    this.notices = this.notices.filter(notice => notice.expiresAt > time);
+    if (this.notices.some(notice => notice.expiresAt <= time)) {
+      this.notices = this.notices.filter(notice => notice.expiresAt > time);
+    }
     this.enemies.update(this.player, this.world, dt, this.damage, !this.hurtTimer);
     this.hazards.update(this.player, dt, this);
     if (this.audio.ready) this.audio.torch(nearbyTorches(this.world, this.player.x, this.player.z).distance, time);
+    const { guardian, guardianMaxHealth } = this;
     this.hud.update({
-      health: this.player.health, level: this.level, levels: config.levels, ...this.inventory,
+      health: this.player.health, level: this.level, levels: config.levels, coins: this.inventory.coins, keys: this.inventory.keys,
       prompt: interactionPrompt(findInteraction(this.objects, this.player, this.world), this.inventory),
-      message: [this.checkpointFeedback, this.audioFeedback, ...this.notices.map(notice => notice.text)].filter(Boolean).join('\n'),
+      notices: this.notices,
+      error: [this.checkpointFeedback, this.audioFeedback].filter(Boolean).join(' '),
+      guardianHealth: guardian?.health > 0 && (guardian.alert || guardian.hitTime > 0) ? guardian.health : 0,
+      guardianMaxHealth,
     });
     if (!this.player.health) {
       this.finish('defeated', 'The dungeon claimed another explorer.');
